@@ -37,12 +37,22 @@ def build_model(model_name: str, cfg: Step1Config) -> nn.Module:
 
     if HAS_TIMM:
         timm_id = cfg.timm_model_map[key]
-        return timm.create_model(
-            timm_id,
-            pretrained=cfg.pretrained,
-            num_classes=cfg.num_classes,
-            drop_rate=cfg.drop_rate,
-        )
+        drop_path_rate = getattr(cfg, "drop_path_rate", 0.2)
+        try:
+            return timm.create_model(
+                timm_id,
+                pretrained=cfg.pretrained,
+                num_classes=cfg.num_classes,
+                drop_rate=cfg.drop_rate,
+                drop_path_rate=drop_path_rate,
+            )
+        except TypeError:
+            return timm.create_model(
+                timm_id,
+                pretrained=cfg.pretrained,
+                num_classes=cfg.num_classes,
+                drop_rate=cfg.drop_rate,
+            )
 
     # Fallback to torchvision.models if timm is not installed
     if key == "efficientnetv2":

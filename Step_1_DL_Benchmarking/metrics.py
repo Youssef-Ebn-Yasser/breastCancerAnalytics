@@ -40,16 +40,43 @@ def compute_macro_specificity(y_true: np.ndarray, y_pred: np.ndarray, num_classe
     return float(np.mean(specificities))
 
 
+def find_optimal_binary_threshold(y_true: np.ndarray, y_prob: np.ndarray) -> float:
+    """
+    Find optimal probability threshold on the validation set for binary classification
+    by maximizing F1-score (with Youden's J as tie-breaker). Never called on test data.
+    """
+    probs_pos = y_prob[:, 1]
+    best_thresh = 0.50
+    best_score = -1.0
+    for t in np.linspace(0.25, 0.75, 51):
+        preds = (probs_pos >= t).astype(int)
+        f1 = float(f1_score(y_true, preds, pos_label=1, zero_division=0))
+        cm = confusion_matrix(y_true, preds, labels=[0, 1])
+        tn, fp, fn, tp = cm.ravel()
+        sens = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        spec = tn / (tn + fp) if (tn + fp) > 0 else 0.0
+        youden = sens + spec - 1.0
+        score = f1 + 0.05 * youden
+        if score > best_score:
+            best_score = score
+            best_thresh = float(t)
+    return best_thresh
+
+
 def compute_classification_metrics(
     y_true: np.ndarray,
     y_pred: np.ndarray,
     y_prob: np.ndarray,
     num_classes: int = 3,
+    threshold: float = 0.50,
 ) -> Dict[str, float]:
     """
     Compute all metrics required by Step 1 & Stage 3:
     Accuracy, Precision, Sensitivity (Recall), Specificity, F1-score, and AUC.
     """
+    if num_classes == 2 and threshold != 0.50:
+        y_pred = (y_prob[:, 1] >= threshold).astype(int)
+
     acc = float(accuracy_score(y_true, y_pred))
     if num_classes == 2:
         cm = confusion_matrix(y_true, y_pred, labels=[0, 1])

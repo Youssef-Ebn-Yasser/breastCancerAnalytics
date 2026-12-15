@@ -159,8 +159,9 @@ def create_stratified_splits(
 def build_transforms(cfg: Step1Config, is_train: bool = True) -> transforms.Compose:
     """Standard ImageNet-normalized transforms for 224x224 ultrasound classification."""
     if is_train:
+        crop_scale = getattr(cfg, "crop_scale", (0.80, 1.0))
         return transforms.Compose([
-            transforms.Resize((cfg.image_size, cfg.image_size)),
+            transforms.RandomResizedCrop(cfg.image_size, scale=crop_scale),
             transforms.RandomHorizontalFlip(p=cfg.random_horizontal_flip_p),
             transforms.RandomRotation(degrees=cfg.random_rotation_degrees),
             transforms.ToTensor(),

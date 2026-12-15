@@ -49,6 +49,7 @@ class Step1Config:
 
     # Image preprocessing & augmentation
     image_size: int = 224
+    crop_scale: Tuple[float, float] = (0.80, 1.0)
     imagenet_mean: Tuple[float, float, float] = (0.485, 0.456, 0.406)
     imagenet_std: Tuple[float, float, float] = (0.229, 0.224, 0.225)
     random_horizontal_flip_p: float = 0.5
@@ -68,13 +69,14 @@ class Step1Config:
     })
     pretrained: bool = True
     drop_rate: float = 0.3
+    drop_path_rate: float = 0.2
 
     # Training hyperparameters
     batch_size: int = 16
     num_workers: int = 2
     num_epochs: int = 30
-    learning_rate: float = 1e-4
-    weight_decay: float = 1e-4
+    learning_rate: float = 5e-5
+    weight_decay: float = 1e-2
     label_smoothing: float = 0.05
     grad_clip_norm: float = 1.0
     use_class_weights: bool = True

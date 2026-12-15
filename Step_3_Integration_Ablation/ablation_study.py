@@ -138,6 +138,7 @@ def main():
     step1_cfg.batch_size = step3_cfg.batch_size
     step1_cfg.learning_rate = step3_cfg.learning_rate
     step1_cfg.weight_decay = step3_cfg.weight_decay
+    step1_cfg.drop_path_rate = step3_cfg.drop_path_rate
     step1_cfg.label_smoothing = step3_cfg.label_smoothing
     step1_cfg.grad_clip_norm = step3_cfg.grad_clip_norm
     step1_cfg.min_lr = step3_cfg.min_lr
@@ -210,9 +211,12 @@ def main():
         model = build_model(best_model_name, step1_cfg).to(device)
         ckpt = torch.load(trained_ckpts[train_mode], map_location=device)
         model.load_state_dict(ckpt["state_dict"])
+        opt_threshold = float(ckpt.get("opt_threshold", 0.50))
         weight = class_weights.to(device) if step1_cfg.use_class_weights else None
         criterion = nn.CrossEntropyLoss(weight=weight, label_smoothing=step1_cfg.label_smoothing)
-        _, metrics = evaluate_model(model, test_loader, criterion, device, step1_cfg.num_classes)
+        _, metrics = evaluate_model(
+            model, test_loader, criterion, device, step1_cfg.num_classes, threshold=opt_threshold
+        )
 
         ablation_rows.append({
             "experiment": exp_id,

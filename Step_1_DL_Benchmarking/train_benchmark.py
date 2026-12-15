@@ -49,11 +49,19 @@ if "create_dataloaders" not in globals():
             scan_busi_directory,
         )
 
-if "compute_classification_metrics" not in globals():
+if "compute_classification_metrics" not in globals() or "find_optimal_binary_threshold" not in globals():
     try:
-        from .metrics import compute_classification_metrics, format_metrics_table
+        from .metrics import (
+            compute_classification_metrics,
+            find_optimal_binary_threshold,
+            format_metrics_table,
+        )
     except ImportError:
-        from metrics import compute_classification_metrics, format_metrics_table
+        from metrics import (
+            compute_classification_metrics,
+            find_optimal_binary_threshold,
+            format_metrics_table,
+        )
 
 if "build_model" not in globals():
     try:
@@ -114,7 +122,9 @@ def evaluate_model(
     criterion: nn.Module,
     device: torch.device,
     num_classes: int,
-) -> Tuple[float, Dict[str, float]]:
+    threshold: float = 0.50,
+    return_arrays: bool = False,
+):
     model.eval()
     running_loss = 0.0
     total = 0
@@ -138,8 +148,13 @@ def evaluate_model(
     y_true = np.concatenate(all_targets)
     y_pred = np.concatenate(all_preds)
     y_prob = np.concatenate(all_probs)
-    metrics = compute_classification_metrics(y_true, y_pred, y_prob, num_classes=num_classes)
-    return running_loss / max(total, 1), metrics
+    metrics = compute_classification_metrics(
+        y_true, y_pred, y_prob, num_classes=num_classes, threshold=threshold
+    )
+    avg_loss = running_loss / max(total, 1)
+    if return_arrays:
+        return avg_loss, metrics, y_true, y_prob
+    return avg_loss, metrics
 
 
 def train_and_evaluate_single_model(
@@ -199,10 +214,23 @@ def train_and_evaluate_single_model(
                 print(f"  Early stopping triggered at epoch {epoch}.")
                 break
 
-    # Load best checkpoint and evaluate on test set
+    # Load best checkpoint, calibrate binary threshold strictly on validation set, then evaluate on test set
     ckpt = torch.load(checkpoint_path, map_location=device)
     model.load_state_dict(ckpt["state_dict"])
-    _, test_metrics = evaluate_model(model, test_loader, criterion, device, cfg.num_classes)
+
+    opt_threshold = 0.50
+    if cfg.num_classes == 2:
+        _, _, val_true, val_prob = evaluate_model(
+            model, val_loader, criterion, device, cfg.num_classes, return_arrays=True
+        )
+        opt_threshold = find_optimal_binary_threshold(val_true, val_prob)
+        ckpt["opt_threshold"] = opt_threshold
+        torch.save(ckpt, checkpoint_path)
+        print(f"  Calibrated binary threshold on validation set: {opt_threshold:.2f}")
+
+    _, test_metrics = evaluate_model(
+        model, test_loader, criterion, device, cfg.num_classes, threshold=opt_threshold
+    )
 
     result = {
         "model": model_name,
