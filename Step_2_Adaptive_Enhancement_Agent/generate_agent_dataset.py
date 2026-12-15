@@ -1,0 +1,217 @@
+"""
+Stage 2.3: Agent Learning Dataset Generation.
+
+For every ultrasound image in the agent development split:
+1. Extract initial quality feature vector (speckle, contrast_deficit, blur, dynamic_range_deficit).
+2. Apply all 6 candidate enhancement algorithms (A0 - A5).
+3. Measure post-enhancement quality improvement AND unwanted alterations (SSIM drop,
+   over-smoothing, noise amplification).
+4. Select the optimal action (Best Action) via a unified evaluation score.
+5. Export `agent_training_dataset.csv` (Quality Features + Optimal Action Label).
+"""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+from typing import Dict, Optional, Tuple
+
+import cv2
+import numpy as np
+import pandas as pd
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent if "__file__" in globals() else Path.cwd()
+STEP1_DIR = PROJECT_ROOT / "Step_1_DL_Benchmarking"
+if str(STEP1_DIR) not in sys.path:
+    sys.path.insert(0, str(STEP1_DIR))
+
+if "Step2Config" not in globals() or "ACTION_IDS" not in globals():
+    try:
+        from .config import ACTION_IDS, ACTION_NAMES, Step2Config
+    except ImportError:
+        from config import ACTION_IDS, ACTION_NAMES, Step2Config
+
+if "apply_enhancement_action" not in globals():
+    try:
+        from .enhancements import apply_enhancement_action
+    except ImportError:
+        from enhancements import apply_enhancement_action
+
+if "extract_agent_quality_features" not in globals():
+    try:
+        from .iqa_features import compute_structural_preservation, extract_agent_quality_features
+    except ImportError:
+        from iqa_features import compute_structural_preservation, extract_agent_quality_features
+
+
+def compute_unified_action_score(
+    before: Dict[str, float],
+    after: Dict[str, float],
+    preservation: Dict[str, float],
+    cfg: Step2Config,
+) -> Tuple[float, Dict[str, float]]:
+    """
+    Unified quality improvement score balancing positive gains against unwanted alterations:
+      Score = Weighted Quality Improvement - Unwanted Alteration Penalties
+    """
+    # Positive improvements (reduction in defects + SNR gain)
+    d_speckle = before["speckle"] - after["speckle"]
+    d_contrast = before["contrast_deficit"] - after["contrast_deficit"]
+    d_sharpness = before["blur"] - after["blur"]
+    d_dynamic_range = before["dynamic_range_deficit"] - after["dynamic_range_deficit"]
+    d_snr = (after["snr_db"] - before["snr_db"]) / 30.0  # scaled
+
+    improvement = (
+        cfg.w_speckle_reduction * d_speckle
+        + cfg.w_contrast_gain * d_contrast
+        + cfg.w_sharpness_gain * d_sharpness
+        + cfg.w_dynamic_range_gain * d_dynamic_range
+        + cfg.w_snr_gain * d_snr
+    )
+
+    # Unwanted alteration penalties
+    ssim_val = preservation["ssim"]
+    ssim_penalty = cfg.w_ssim_penalty * max(0.0, cfg.ssim_min_threshold - ssim_val)
+    over_blur_penalty = cfg.w_over_blur_penalty * max(0.0, after["blur"] - before["blur"])
+    noise_amp_penalty = cfg.w_noise_amplification_penalty * max(0.0, after["speckle"] - before["speckle"])
+    brightness_shift_penalty = cfg.w_brightness_shift_penalty * (
+        abs(after["mean_intensity"] - before["mean_intensity"]) / 255.0
+    )
+
+    total_penalty = ssim_penalty + over_blur_penalty + noise_amp_penalty + brightness_shift_penalty
+    net_score = float(improvement - total_penalty)
+
+    breakdown = {
+        "improvement_score": float(improvement),
+        "ssim": float(ssim_val),
+        "psnr": float(preservation["psnr"]),
+        "penalty_score": float(total_penalty),
+        "net_score": net_score,
+    }
+    return net_score, breakdown
+
+
+def evaluate_all_actions_for_image(
+    image: np.ndarray,
+    mask: Optional[np.ndarray],
+    cfg: Step2Config,
+) -> Tuple[Dict[str, float], str, list]:
+    """Run A0..A5 on one image and determine the optimal action."""
+    before_feats = extract_agent_quality_features(image, mask=mask, cfg=cfg)
+
+    action_scores = {}
+    action_records = []
+
+    for action_id in ACTION_IDS:
+        enhanced = apply_enhancement_action(image, action_id, cfg)
+        after_feats = extract_agent_quality_features(enhanced, mask=mask, cfg=cfg)
+        preservation = compute_structural_preservation(image, enhanced)
+        net_score, breakdown = compute_unified_action_score(before_feats, after_feats, preservation, cfg)
+
+        action_scores[action_id] = net_score
+        action_records.append({
+            "action_id": action_id,
+            "action_name": ACTION_NAMES[action_id],
+            "before_composite": before_feats["composite_quality"],
+            "after_composite": after_feats["composite_quality"],
+            "before_speckle_index": before_feats["speckle_index"],
+            "after_speckle_index": after_feats["speckle_index"],
+            "before_local_contrast": before_feats["local_contrast"],
+            "after_local_contrast": after_feats["local_contrast"],
+            "before_laplacian_var": before_feats["laplacian_variance"],
+            "after_laplacian_var": after_feats["laplacian_variance"],
+            "before_snr_db": before_feats["snr_db"],
+            "after_snr_db": after_feats["snr_db"],
+            **breakdown,
+        })
+
+    # Choose best action, preferring A0 if no enhancement exceeds the safety margin
+    best_action = max(action_scores, key=action_scores.get)
+    if best_action != "A0" and (action_scores[best_action] - action_scores["A0"]) < cfg.no_enhancement_margin:
+        best_action = "A0"
+
+    return before_feats, best_action, action_records
+
+
+def load_image_table(splits_csv: Path, data_dir: Optional[str] = None) -> pd.DataFrame:
+    """Load split table from Stage 1, or scan BUSI directory directly if standalone."""
+    if splits_csv.exists():
+        return pd.read_csv(splits_csv)
+
+    from dataset import create_stratified_splits, find_busi_dataset, scan_busi_directory
+
+    resolved_dir = data_dir if data_dir else find_busi_dataset()
+    raw_df = scan_busi_directory(resolved_dir)
+    return create_stratified_splits(raw_df)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Stage 2.3: Generate Decision Tree Agent Learning Dataset")
+    parser.add_argument("--splits-csv", type=str, default=None, help="Path to Stage 1 busi_splits.csv")
+    parser.add_argument("--data-dir", type=str, default=None, help="Fallback BUSI directory if splits CSV not found")
+    args, _ = parser.parse_known_args()
+    return args
+
+
+def main():
+    args = parse_args()
+    cfg = Step2Config()
+    if args.splits_csv:
+        cfg.splits_csv = Path(args.splits_csv)
+
+    os.makedirs(cfg.output_dir, exist_ok=True)
+    df = load_image_table(cfg.splits_csv, data_dir=args.data_dir)
+    print(f"[STAGE 2.3] Generating agent learning dataset for {len(df)} ultrasound images...")
+
+    dataset_rows = []
+    detail_rows = []
+
+    for _, row in df.iterrows():
+        img = cv2.imread(row["file_path"], cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            continue
+        mask = None
+        mask_path = row.get("mask_path", "")
+        if isinstance(mask_path, str) and mask_path and os.path.exists(mask_path):
+            mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+
+        before_feats, best_action, action_records = evaluate_all_actions_for_image(img, mask, cfg)
+
+        dataset_rows.append({
+            "image_id": row["image_id"],
+            "file_path": row["file_path"],
+            "mask_path": mask_path if isinstance(mask_path, str) else "",
+            "split": row.get("split", "train"),
+            "label_name": row.get("label_name", ""),
+            "speckle": before_feats["speckle"],
+            "contrast_deficit": before_feats["contrast_deficit"],
+            "blur": before_feats["blur"],
+            "dynamic_range_deficit": before_feats["dynamic_range_deficit"],
+            "speckle_index": before_feats["speckle_index"],
+            "local_contrast": before_feats["local_contrast"],
+            "cnr": before_feats["cnr"],
+            "laplacian_variance": before_feats["laplacian_variance"],
+            "snr_db": before_feats["snr_db"],
+            "composite_quality": before_feats["composite_quality"],
+            "best_action": best_action,
+            "best_action_name": ACTION_NAMES[best_action],
+        })
+
+        for rec in action_records:
+            rec["image_id"] = row["image_id"]
+            rec["split"] = row.get("split", "train")
+            detail_rows.append(rec)
+
+    agent_df = pd.DataFrame(dataset_rows)
+    details_df = pd.DataFrame(detail_rows)
+
+    agent_df.to_csv(cfg.agent_dataset_csv, index=False)
+    details_df.to_csv(cfg.agent_details_csv, index=False)
+
+    print(f"[STAGE 2.3] Saved agent dataset to: {cfg.agent_dataset_csv}")
+    print("\nOptimal Action Distribution:")
+    print(agent_df["best_action_name"].value_counts())
+
+
+if __name__ == "__main__":
+    main()

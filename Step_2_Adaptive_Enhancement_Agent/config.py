@@ -1,0 +1,123 @@
+"""
+Configuration and Hyperparameters for Stage 2:
+Intelligent Adaptive Image Enhancement Agent (Decision Tree).
+"""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+if "__file__" in globals():
+    STEP2_DIR = Path(__file__).resolve().parent
+    PROJECT_ROOT = STEP2_DIR.parent
+else:
+    PROJECT_ROOT = Path.cwd()
+    STEP2_DIR = PROJECT_ROOT / "Step_2_Adaptive_Enhancement_Agent"
+STEP1_SPLITS_CSV = PROJECT_ROOT / "Step_1_DL_Benchmarking" / "output" / "busi_splits.csv"
+
+
+# Candidate Enhancement Actions (Table 2.2 in step 2.docx)
+ACTION_NAMES: Dict[str, str] = {
+    "A0": "No Enhancement",
+    "A1": "Bilateral Filter",
+    "A2": "CLAHE",
+    "A3": "Adaptive Gamma Correction",
+    "A4": "Unsharp Masking",
+    "A5": "SRAD Filter",
+}
+
+ACTION_IDS: Tuple[str, ...] = ("A0", "A1", "A2", "A3", "A4", "A5")
+
+# Core quality feature columns fed into the Decision Tree (Table 2.3 in step 2.docx)
+AGENT_FEATURE_COLS: List[str] = [
+    "speckle",
+    "contrast_deficit",
+    "blur",
+    "dynamic_range_deficit",
+]
+
+
+@dataclass
+class Step2Config:
+    # Paths
+    splits_csv: Path = STEP1_SPLITS_CSV
+    output_dir: Path = STEP2_DIR / "output"
+    agent_dataset_csv: Path = STEP2_DIR / "output" / "agent_training_dataset.csv"
+    agent_details_csv: Path = STEP2_DIR / "output" / "agent_action_details.csv"
+    tree_model_path: Path = STEP2_DIR / "output" / "decision_tree_agent.joblib"
+    rules_txt_path: Path = STEP2_DIR / "output" / "decision_rules.txt"
+    tree_plot_path: Path = STEP2_DIR / "output" / "decision_tree_plot.png"
+    feature_importance_csv: Path = STEP2_DIR / "output" / "feature_importance.csv"
+    eval_summary_csv: Path = STEP2_DIR / "output" / "agent_independent_eval_summary.csv"
+    before_after_csv: Path = STEP2_DIR / "output" / "before_after_quality_comparison.csv"
+
+    random_seed: int = 42
+
+    # --- 2.1 IQA Feature Normalization Bounds ---
+    # Used to map raw physical IQA metrics into [0, 1] defect indicators
+    speckle_max_ref: float = 0.80           # Speckle Index Cs >= 0.80 -> max speckle severity (1.0)
+    local_contrast_max_ref: float = 0.30    # Local RMS contrast >= 0.30 -> zero contrast deficit
+    cnr_max_ref: float = 3.00               # Mask CNR >= 3.0 -> zero contrast deficit
+    laplacian_log_max_ref: float = 9.0      # log1p(Laplacian Var) >= 9.0 -> zero blur deficit
+    dynamic_range_span_ref: float = 220.0   # (P99 - P1) >= 220 -> full dynamic range
+
+    # --- 2.2 Candidate Enhancement Algorithm Hyperparameters ---
+    # A1: Bilateral Filter (Speckle Noise)
+    bilateral_d: int = 9
+    bilateral_sigma_color: float = 50.0
+    bilateral_sigma_space: float = 50.0
+
+    # A2: CLAHE (Low Contrast)
+    clahe_clip_limit: float = 2.5
+    clahe_tile_grid_size: Tuple[int, int] = (8, 8)
+
+    # A3: Adaptive Gamma Correction (Ultrasound-safe intensity & dynamic range)
+    gamma_target_mean: float = 85.0
+    gamma_min: float = 0.70
+    gamma_max: float = 1.45
+
+    # A4: Unsharp Masking (Blurring & Sharpness)
+    unsharp_sigma: float = 1.5
+    unsharp_amount: float = 1.2
+    unsharp_threshold: int = 3
+
+    # A5: SRAD Filter - Speckle Reducing Anisotropic Diffusion (Speckle Noise)
+    srad_num_iter: int = 15
+    srad_delta_t: float = 0.15
+    srad_q0_decay: float = 1.0
+    srad_eps: float = 1e-6
+
+    # --- 2.3 Unified Reward / Optimal Action Selection Hyperparameters ---
+    # Weights for measuring net quality improvement (before -> after)
+    w_speckle_reduction: float = 0.25
+    w_contrast_gain: float = 0.25
+    w_sharpness_gain: float = 0.20
+    w_dynamic_range_gain: float = 0.15
+    w_snr_gain: float = 0.15
+
+    # Penalties for unwanted alterations (over-enhancement / structural distortion)
+    ssim_min_threshold: float = 0.72
+    w_ssim_penalty: float = 0.80
+    w_over_blur_penalty: float = 0.15
+    w_noise_amplification_penalty: float = 0.15
+    w_brightness_shift_penalty: float = 0.35
+
+    # Minimum net improvement required over A0 (No Enhancement) to justify processing
+    no_enhancement_margin: float = 0.045
+
+    # --- 2.4 Decision Tree Agent Hyperparameters ---
+    dt_criterion: str = "gini"
+    dt_max_depth: int = 5
+    dt_min_samples_split: int = 10
+    dt_min_samples_leaf: int = 5
+    dt_ccp_alpha: float = 0.005
+    dt_class_weight: str = "balanced"
+    dt_use_grid_search: bool = True
+    dt_cv_folds: int = 5
+    dt_param_grid: Dict[str, list] = field(default_factory=lambda: {
+        "criterion": ["gini", "entropy"],
+        "max_depth": [3, 4, 5, 6, 8],
+        "min_samples_split": [6, 10, 16],
+        "min_samples_leaf": [3, 5, 8],
+        "ccp_alpha": [0.0, 0.005, 0.01],
+    })
