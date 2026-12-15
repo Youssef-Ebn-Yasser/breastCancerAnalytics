@@ -132,9 +132,11 @@ def compute_cnr(image: np.ndarray, mask: np.ndarray, epsilon: float = 1e-6) -> f
     gray = ensure_grayscale(image)
     if mask is None:
         return 0.0
+    if len(mask.shape) == 3:
+        mask = mask[:, :, 0]
+    if mask.shape[:2] != gray.shape[:2]:
+        mask = cv2.resize(mask, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_NEAREST)
     binary_mask = (mask > 0).astype(bool)
-    if len(binary_mask.shape) == 3:
-        binary_mask = binary_mask[:, :, 0]
 
     lesion_pixels = gray[binary_mask]
     bg_pixels = gray[~binary_mask]

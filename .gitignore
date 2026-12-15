@@ -70,3 +70,6 @@ desktop.ini
 # Kaggle Output artifacts (keep templates, ignore heavy cached runs)
 kaggle_output/
 *.log
+
+# Local documentation, notes & guide text files
+*.txt
