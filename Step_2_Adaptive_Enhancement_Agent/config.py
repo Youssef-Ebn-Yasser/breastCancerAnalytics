@@ -87,23 +87,21 @@ class Step2Config:
     srad_q0_decay: float = 1.0
     srad_eps: float = 1e-6
 
-    # --- 2.3 Unified Reward / Optimal Action Selection Hyperparameters ---
-    # Weights for measuring net quality improvement (before -> after)
-    w_speckle_reduction: float = 0.25
-    w_contrast_gain: float = 0.25
-    w_sharpness_gain: float = 0.20
-    w_dynamic_range_gain: float = 0.15
-    w_snr_gain: float = 0.15
+    # --- 2.3 Unified Defect-Adaptive Reward & Penalty Hyperparameters ---
+    # Power exponent emphasizing each image's dominant quality defect (higher = more selective)
+    defect_weight_power: float = 1.5
+    # Bonus weight for genuine despeckling SNR gain (applied proportionally to speckle severity)
+    w_snr_gain: float = 0.10
 
     # Penalties for unwanted alterations (over-enhancement / structural distortion)
-    ssim_min_threshold: float = 0.72
-    w_ssim_penalty: float = 0.80
-    w_over_blur_penalty: float = 0.15
-    w_noise_amplification_penalty: float = 0.15
-    w_brightness_shift_penalty: float = 0.35
+    ssim_min_threshold: float = 0.70
+    w_ssim_penalty: float = 0.60
+    w_over_blur_penalty: float = 0.10
+    w_noise_amplification_penalty: float = 0.10
+    w_brightness_shift_penalty: float = 0.25
 
     # Minimum net improvement required over A0 (No Enhancement) to justify processing
-    no_enhancement_margin: float = 0.045
+    no_enhancement_margin: float = 0.025
 
     # --- 2.4 Decision Tree Agent Hyperparameters ---
     dt_criterion: str = "gini"

@@ -50,22 +50,37 @@ def compute_unified_action_score(
     cfg: Step2Config,
 ) -> Tuple[float, Dict[str, float]]:
     """
-    Unified quality improvement score balancing positive gains against unwanted alterations:
-      Score = Weighted Quality Improvement - Unwanted Alteration Penalties
+    Defect-adaptive quality improvement score balancing targeted gains against unwanted alterations:
+      1. Weights each defect reduction proportionally to the image's initial defect severity
+         (speckle, contrast_deficit, blur, dynamic_range_deficit)^defect_weight_power.
+      2. Adds a positive-only SNR bonus weighted by initial speckle severity so despeckling
+         (A1/A5) is rewarded without unfairly penalizing contrast/edge enhancement (A2/A4).
+      3. Subtracts structural distortion (SSIM), over-blur, noise amplification, and
+         excessive brightness-shift penalties.
     """
-    # Positive improvements (reduction in defects + SNR gain)
+    defect_vec = np.array([
+        before["speckle"],
+        before["contrast_deficit"],
+        before["blur"],
+        before["dynamic_range_deficit"],
+    ], dtype=np.float64)
+    powered = np.power(np.maximum(defect_vec, 0.05), cfg.defect_weight_power)
+    weights = powered / np.sum(powered)
+    w_sp, w_ct, w_bl, w_dr = (float(weights[0]), float(weights[1]), float(weights[2]), float(weights[3]))
+
+    # Defect reductions (positive = improvement)
     d_speckle = before["speckle"] - after["speckle"]
     d_contrast = before["contrast_deficit"] - after["contrast_deficit"]
     d_sharpness = before["blur"] - after["blur"]
     d_dynamic_range = before["dynamic_range_deficit"] - after["dynamic_range_deficit"]
-    d_snr = (after["snr_db"] - before["snr_db"]) / 30.0  # scaled
+    d_snr_pos = max(0.0, (after["snr_db"] - before["snr_db"]) / 30.0)
 
     improvement = (
-        cfg.w_speckle_reduction * d_speckle
-        + cfg.w_contrast_gain * d_contrast
-        + cfg.w_sharpness_gain * d_sharpness
-        + cfg.w_dynamic_range_gain * d_dynamic_range
-        + cfg.w_snr_gain * d_snr
+        w_sp * d_speckle
+        + w_ct * d_contrast
+        + w_bl * d_sharpness
+        + w_dr * d_dynamic_range
+        + cfg.w_snr_gain * w_sp * d_snr_pos
     )
 
     # Unwanted alteration penalties
