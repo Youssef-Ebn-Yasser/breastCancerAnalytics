@@ -211,11 +211,10 @@ def main():
         model = build_model(best_model_name, step1_cfg).to(device)
         ckpt = torch.load(trained_ckpts[train_mode], map_location=device)
         model.load_state_dict(ckpt["state_dict"])
-        opt_threshold = float(ckpt.get("opt_threshold", 0.50))
         weight = class_weights.to(device) if step1_cfg.use_class_weights else None
         criterion = nn.CrossEntropyLoss(weight=weight, label_smoothing=step1_cfg.label_smoothing)
         _, metrics = evaluate_model(
-            model, test_loader, criterion, device, step1_cfg.num_classes, threshold=opt_threshold
+            model, test_loader, criterion, device, step1_cfg.num_classes, threshold=0.50
         )
 
         ablation_rows.append({

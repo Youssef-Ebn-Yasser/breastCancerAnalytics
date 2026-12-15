@@ -77,7 +77,7 @@ class Step3Config:
     batch_size: int = 16
     num_workers: int = 2
     num_epochs: int = 30
-    learning_rate: float = 5e-5
+    learning_rate: float = 1e-4
     weight_decay: float = 1e-2
     drop_path_rate: float = 0.2
     label_smoothing: float = 0.05

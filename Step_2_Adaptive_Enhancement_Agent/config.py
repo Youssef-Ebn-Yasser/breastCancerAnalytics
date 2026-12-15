@@ -61,29 +61,29 @@ class Step2Config:
     laplacian_log_max_ref: float = 9.0      # log1p(Laplacian Var) >= 9.0 -> zero blur deficit
     dynamic_range_span_ref: float = 220.0   # (P99 - P1) >= 220 -> full dynamic range
 
-    # --- 2.2 Candidate Enhancement Algorithm Hyperparameters ---
+    # --- 2.2 Candidate Enhancement Algorithm Hyperparameters (Gentle, Diagnostic-Preserving) ---
     # A1: Bilateral Filter (Speckle Noise)
-    bilateral_d: int = 9
-    bilateral_sigma_color: float = 50.0
-    bilateral_sigma_space: float = 50.0
+    bilateral_d: int = 5
+    bilateral_sigma_color: float = 25.0
+    bilateral_sigma_space: float = 25.0
 
     # A2: CLAHE (Low Contrast)
-    clahe_clip_limit: float = 2.5
+    clahe_clip_limit: float = 1.5
     clahe_tile_grid_size: Tuple[int, int] = (8, 8)
 
     # A3: Adaptive Gamma Correction (Ultrasound-safe intensity & dynamic range)
-    gamma_target_mean: float = 85.0
-    gamma_min: float = 0.70
-    gamma_max: float = 1.45
+    gamma_target_mean: float = 95.0
+    gamma_min: float = 0.85
+    gamma_max: float = 1.20
 
     # A4: Unsharp Masking (Blurring & Sharpness)
-    unsharp_sigma: float = 1.5
-    unsharp_amount: float = 1.2
-    unsharp_threshold: int = 3
+    unsharp_sigma: float = 1.0
+    unsharp_amount: float = 0.6
+    unsharp_threshold: int = 5
 
     # A5: SRAD Filter - Speckle Reducing Anisotropic Diffusion (Speckle Noise)
-    srad_num_iter: int = 15
-    srad_delta_t: float = 0.15
+    srad_num_iter: int = 8
+    srad_delta_t: float = 0.10
     srad_q0_decay: float = 1.0
     srad_eps: float = 1e-6
 

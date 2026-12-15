@@ -214,22 +214,11 @@ def train_and_evaluate_single_model(
                 print(f"  Early stopping triggered at epoch {epoch}.")
                 break
 
-    # Load best checkpoint, calibrate binary threshold strictly on validation set, then evaluate on test set
+    # Load best checkpoint and evaluate on test set using standard 0.50 threshold
     ckpt = torch.load(checkpoint_path, map_location=device)
     model.load_state_dict(ckpt["state_dict"])
-
-    opt_threshold = 0.50
-    if cfg.num_classes == 2:
-        _, _, val_true, val_prob = evaluate_model(
-            model, val_loader, criterion, device, cfg.num_classes, return_arrays=True
-        )
-        opt_threshold = find_optimal_binary_threshold(val_true, val_prob)
-        ckpt["opt_threshold"] = opt_threshold
-        torch.save(ckpt, checkpoint_path)
-        print(f"  Calibrated binary threshold on validation set: {opt_threshold:.2f}")
-
     _, test_metrics = evaluate_model(
-        model, test_loader, criterion, device, cfg.num_classes, threshold=opt_threshold
+        model, test_loader, criterion, device, cfg.num_classes, threshold=0.50
     )
 
     result = {
