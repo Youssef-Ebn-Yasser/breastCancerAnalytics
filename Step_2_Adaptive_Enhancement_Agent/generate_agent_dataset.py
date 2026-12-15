@@ -21,9 +21,8 @@ import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent if "__file__" in globals() else Path.cwd()
-STEP1_DIR = PROJECT_ROOT / "Step_1_DL_Benchmarking"
-if str(STEP1_DIR) not in sys.path:
-    sys.path.insert(0, str(STEP1_DIR))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 if "Step2Config" not in globals() or "ACTION_IDS" not in globals():
     try:
@@ -138,7 +137,7 @@ def load_image_table(splits_csv: Path, data_dir: Optional[str] = None) -> pd.Dat
     if splits_csv.exists():
         return pd.read_csv(splits_csv)
 
-    from dataset import create_stratified_splits, find_busi_dataset, scan_busi_directory
+    from Step_1_DL_Benchmarking.dataset import create_stratified_splits, find_busi_dataset, scan_busi_directory
 
     resolved_dir = data_dir if data_dir else find_busi_dataset()
     raw_df = scan_busi_directory(resolved_dir)

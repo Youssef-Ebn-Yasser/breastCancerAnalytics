@@ -17,6 +17,11 @@ from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 
+if "Step1Config" not in globals():
+    try:
+        from .config import Step1Config
+    except ImportError:
+        from config import Step1Config
 
 
 def find_busi_dataset(search_paths=None) -> str:
