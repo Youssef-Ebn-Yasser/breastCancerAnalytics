@@ -122,6 +122,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Stage 2.4: Train Decision Tree Enhancement Agent")
     parser.add_argument("--dataset-csv", type=str, default=None, help="Path to agent_training_dataset.csv")
     parser.add_argument("--no-grid-search", action="store_true", help="Use fixed Decision Tree hyperparameters")
+    parser.add_argument("--seed", type=int, default=None, help="Random seed for reproducibility")
     args, _ = parser.parse_known_args()
     return args
 
@@ -133,6 +134,8 @@ def main():
         cfg.agent_dataset_csv = Path(args.dataset_csv)
     if args.no_grid_search:
         cfg.dt_use_grid_search = False
+    if args.seed is not None:
+        cfg.random_seed = args.seed
 
     if not cfg.agent_dataset_csv.exists():
         raise FileNotFoundError(

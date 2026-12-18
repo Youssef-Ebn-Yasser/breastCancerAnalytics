@@ -73,3 +73,11 @@ kaggle_output/
 
 # Local documentation, notes & guide text files
 *.txt
+
+# Downloaded Kaggle result archives & folders
+bus_uc_all_results*/
+bus_uc_all_results*.zip
+busi_all_results*/
+busi_all_results*.zip
+bus_bra_all_results*/
+bus_bra_all_results*.zip

@@ -147,7 +147,7 @@ def evaluate_all_actions_for_image(
     return before_feats, best_action, action_records
 
 
-def load_image_table(splits_csv: Path, data_dir: Optional[str] = None) -> pd.DataFrame:
+def load_image_table(splits_csv: Path, data_dir: Optional[str] = None, random_seed: int = 42) -> pd.DataFrame:
     """Load split table from Stage 1, or scan BUSI directory directly if standalone."""
     if splits_csv.exists():
         return pd.read_csv(splits_csv)
@@ -156,13 +156,14 @@ def load_image_table(splits_csv: Path, data_dir: Optional[str] = None) -> pd.Dat
 
     resolved_dir = data_dir if data_dir else find_busi_dataset()
     raw_df = scan_busi_directory(resolved_dir)
-    return create_stratified_splits(raw_df)
+    return create_stratified_splits(raw_df, random_seed=random_seed)
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Stage 2.3: Generate Decision Tree Agent Learning Dataset")
     parser.add_argument("--splits-csv", type=str, default=None, help="Path to Stage 1 busi_splits.csv")
     parser.add_argument("--data-dir", type=str, default=None, help="Fallback BUSI directory if splits CSV not found")
+    parser.add_argument("--seed", type=int, default=None, help="Random seed for reproducibility")
     args, _ = parser.parse_known_args()
     return args
 
@@ -172,10 +173,13 @@ def main():
     cfg = Step2Config()
     if args.splits_csv:
         cfg.splits_csv = Path(args.splits_csv)
+    if args.seed is not None:
+        cfg.random_seed = args.seed
 
+    np.random.seed(cfg.random_seed)
     os.makedirs(cfg.output_dir, exist_ok=True)
-    df = load_image_table(cfg.splits_csv, data_dir=args.data_dir)
-    print(f"[STAGE 2.3] Generating agent learning dataset for {len(df)} ultrasound images...")
+    df = load_image_table(cfg.splits_csv, data_dir=args.data_dir, random_seed=cfg.random_seed)
+    print(f"[STAGE 2.3] Generating agent learning dataset for {len(df)} ultrasound images (seed={cfg.random_seed})...")
 
     dataset_rows = []
     detail_rows = []

@@ -116,6 +116,7 @@ def parse_args():
     parser.add_argument("--fixed-action", type=str, default=None, help="Fixed enhancement action ID for E2 (default: A2)")
     parser.add_argument("--epochs", type=int, default=None, help="Override training epochs")
     parser.add_argument("--batch-size", type=int, default=None, help="Override batch size")
+    parser.add_argument("--seed", type=int, default=None, help="Random seed for reproducibility")
     args, _ = parser.parse_known_args()
     return args
 
@@ -132,6 +133,9 @@ def main():
         step3_cfg.num_epochs = args.epochs
     if args.batch_size is not None:
         step3_cfg.batch_size = args.batch_size
+    if args.seed is not None:
+        step3_cfg.random_seed = args.seed
+        step1_cfg.random_seed = args.seed
 
     # Sync shared training hyperparameters into step1_cfg used by trainer
     step1_cfg.num_epochs = step3_cfg.num_epochs
@@ -218,6 +222,7 @@ def main():
         )
 
         ablation_rows.append({
+            "seed": step3_cfg.random_seed,
             "experiment": exp_id,
             "model": best_model_name,
             "training_data": train_mode,

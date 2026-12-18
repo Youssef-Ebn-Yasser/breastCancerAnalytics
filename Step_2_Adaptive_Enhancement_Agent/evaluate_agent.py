@@ -42,6 +42,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Stage 2.5: Independent Evaluation of Decision Tree Agent")
     parser.add_argument("--dataset-csv", type=str, default=None, help="Path to agent_training_dataset.csv")
     parser.add_argument("--model-path", type=str, default=None, help="Path to decision_tree_agent.joblib")
+    parser.add_argument("--seed", type=int, default=None, help="Random seed for reproducibility")
     args, _ = parser.parse_known_args()
     return args
 
@@ -53,6 +54,8 @@ def main():
         cfg.agent_dataset_csv = Path(args.dataset_csv)
     if args.model_path:
         cfg.tree_model_path = Path(args.model_path)
+    if args.seed is not None:
+        cfg.random_seed = args.seed
 
     os.makedirs(cfg.output_dir, exist_ok=True)
     bundle = joblib.load(cfg.tree_model_path)

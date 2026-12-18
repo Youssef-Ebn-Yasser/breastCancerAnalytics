@@ -229,6 +229,7 @@ def train_and_evaluate_single_model(
         "precision": test_metrics["precision"],
         "f1_score": test_metrics["f1_score"],
         "auc": test_metrics["auc"],
+        "seed": cfg.random_seed,
         "checkpoint_path": str(checkpoint_path),
     }
     return result
@@ -240,6 +241,7 @@ def parse_args():
     parser.add_argument("--epochs", type=int, default=None, help="Override number of training epochs")
     parser.add_argument("--batch-size", type=int, default=None, help="Override batch size")
     parser.add_argument("--lr", type=float, default=None, help="Override learning rate")
+    parser.add_argument("--seed", type=int, default=None, help="Random seed for reproducibility")
     args, _ = parser.parse_known_args()
     return args
 
@@ -253,13 +255,15 @@ def main():
         cfg.batch_size = args.batch_size
     if args.lr is not None:
         cfg.learning_rate = args.lr
+    if args.seed is not None:
+        cfg.random_seed = args.seed
 
     set_seed(cfg.random_seed)
     os.makedirs(cfg.output_dir, exist_ok=True)
     os.makedirs(cfg.checkpoint_dir, exist_ok=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"[STAGE 1] Running on device: {device}")
+    print(f"[STAGE 1] Running on device: {device} | Random Seed: {cfg.random_seed}")
 
     data_dir = args.data_dir if args.data_dir else find_busi_dataset()
     raw_df = scan_busi_directory(data_dir, class_names=cfg.class_names)
