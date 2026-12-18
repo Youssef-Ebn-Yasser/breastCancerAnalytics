@@ -185,10 +185,14 @@ class BUSIClassificationDataset(Dataset):
         df: pd.DataFrame,
         transform: Optional[Callable] = None,
         image_preprocessor: Optional[Callable[[np.ndarray, Optional[np.ndarray]], np.ndarray]] = None,
+        return_domain: bool = False,
+        default_domain: int = 0,
     ):
         self.df = df.reset_index(drop=True)
         self.transform = transform
         self.image_preprocessor = image_preprocessor
+        self.return_domain = return_domain
+        self.default_domain = int(default_domain)
 
     def __len__(self) -> int:
         return len(self.df)
@@ -204,8 +208,13 @@ class BUSIClassificationDataset(Dataset):
         if isinstance(mask_path, str) and mask_path and os.path.exists(mask_path):
             mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
 
+        domain_id = self.default_domain
         if self.image_preprocessor is not None:
-            img_gray = self.image_preprocessor(img_gray, mask)
+            proc_out = self.image_preprocessor(img_gray, mask)
+            if isinstance(proc_out, tuple):
+                img_gray, domain_id = proc_out[0], int(proc_out[1])
+            else:
+                img_gray = proc_out
 
         # Replicate grayscale to 3-channel RGB for pretrained ImageNet backbones
         img_rgb = cv2.cvtColor(img_gray, cv2.COLOR_GRAY2RGB)
@@ -217,6 +226,8 @@ class BUSIClassificationDataset(Dataset):
             tensor_img = transforms.ToTensor()(pil_img)
 
         label = int(row["label"])
+        if self.return_domain:
+            return tensor_img, label, domain_id
         return tensor_img, label
 
 
@@ -234,6 +245,7 @@ def create_dataloaders(
     cfg: Step1Config,
     train_preprocessor: Optional[Callable] = None,
     eval_preprocessor: Optional[Callable] = None,
+    return_domain: bool = False,
 ) -> Tuple[DataLoader, DataLoader, DataLoader]:
     """Build train, validation, and test PyTorch DataLoaders."""
     train_df = splits_df[splits_df["split"] == "train"]
@@ -244,16 +256,19 @@ def create_dataloaders(
         train_df,
         transform=build_transforms(cfg, is_train=True),
         image_preprocessor=train_preprocessor,
+        return_domain=return_domain,
     )
     val_ds = BUSIClassificationDataset(
         val_df,
         transform=build_transforms(cfg, is_train=False),
         image_preprocessor=eval_preprocessor,
+        return_domain=return_domain,
     )
     test_ds = BUSIClassificationDataset(
         test_df,
         transform=build_transforms(cfg, is_train=False),
         image_preprocessor=eval_preprocessor,
+        return_domain=return_domain,
     )
 
     train_loader = DataLoader(

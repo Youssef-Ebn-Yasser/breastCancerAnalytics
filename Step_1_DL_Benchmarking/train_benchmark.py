@@ -63,11 +63,11 @@ if "compute_classification_metrics" not in globals() or "find_optimal_binary_thr
             format_metrics_table,
         )
 
-if "build_model" not in globals():
+if "build_model" not in globals() or "set_dsbn_domains" not in globals():
     try:
-        from .models import build_model
+        from .models import build_model, convert_to_dsbn, set_dsbn_domains
     except ImportError:
-        from models import build_model
+        from models import build_model, convert_to_dsbn, set_dsbn_domains
 
 
 def set_seed(seed: int) -> None:
@@ -93,9 +93,11 @@ def train_one_epoch(
     running_loss = 0.0
     total = 0
 
-    for images, labels in loader:
-        images = images.to(device, non_blocking=True)
-        labels = labels.to(device, non_blocking=True)
+    for batch in loader:
+        images = batch[0].to(device, non_blocking=True)
+        labels = batch[1].to(device, non_blocking=True)
+        if len(batch) >= 3:
+            set_dsbn_domains(model, batch[2].to(device, non_blocking=True))
 
         optimizer.zero_grad(set_to_none=True)
         with torch.amp.autocast(device_type=device.type, enabled=use_amp and device.type == "cuda"):
@@ -130,9 +132,11 @@ def evaluate_model(
     total = 0
     all_targets, all_preds, all_probs = [], [], []
 
-    for images, labels in loader:
-        images = images.to(device, non_blocking=True)
-        labels = labels.to(device, non_blocking=True)
+    for batch in loader:
+        images = batch[0].to(device, non_blocking=True)
+        labels = batch[1].to(device, non_blocking=True)
+        if len(batch) >= 3:
+            set_dsbn_domains(model, batch[2].to(device, non_blocking=True))
 
         logits = model(images)
         loss = criterion(logits, labels)
@@ -166,10 +170,20 @@ def train_and_evaluate_single_model(
     cfg: Step1Config,
     device: torch.device,
     checkpoint_path: Path,
+    use_dsbn: bool = False,
+    num_domains: int = 6,
 ) -> Dict[str, float]:
-    """Train a single architecture with early stopping and evaluate best weights on test set."""
-    print(f"\n[STAGE 1] Training model: {model_name}")
-    model = build_model(model_name, cfg).to(device)
+    """Train a single architecture and evaluate best weights on test set."""
+    tag = f"{model_name} (DSBN)" if use_dsbn else model_name
+    print(f"\n[STAGE 1] Training model: {tag}")
+    model = build_model(model_name, cfg)
+    if use_dsbn:
+        n_rep = convert_to_dsbn(model, num_domains=num_domains)
+        if n_rep > 0:
+            print(f"  [DSBN] Replaced {n_rep} BatchNorm layers with {num_domains}-domain DSBN.")
+        else:
+            print(f"  [DSBN] Note: {model_name} has no BatchNorm2d layers (uses LayerNorm); running standard.")
+    model = model.to(device)
 
     weight = class_weights.to(device) if cfg.use_class_weights else None
     criterion = nn.CrossEntropyLoss(weight=weight, label_smoothing=cfg.label_smoothing)
