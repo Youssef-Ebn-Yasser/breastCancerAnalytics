@@ -297,7 +297,7 @@ def main():
                 "Run Stage 1 first or pass --data-dir."
             )
     else:
-        splits_df = pd.read_csv(step3_cfg.stage1_splits_csv)
+        splits_df = pd.read_csv(step3_cfg.stage1_splits_csv, dtype={"patient_id": str, "image_id": str})
         verify_no_patient_leakage(splits_df, raise_on_leak=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
