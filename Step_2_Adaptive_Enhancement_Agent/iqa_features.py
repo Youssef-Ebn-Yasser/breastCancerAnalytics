@@ -204,10 +204,17 @@ def extract_agent_quality_features(
     image: np.ndarray,
     mask: Optional[np.ndarray] = None,
     cfg: Optional[Step2Config] = None,
+    use_mask_for_features: bool = False,
 ) -> Dict[str, float]:
     """
     Extract both raw validated IQA metrics and the 4 normalized quality defect indicators
     used as inputs to the Decision Tree Agent.
+
+    Mask-Free Design:
+        By default (`use_mask_for_features=False`), the 4 Decision Tree input features
+        (`speckle`, `contrast_deficit`, `blur`, `dynamic_range_deficit`) are computed
+        STRICTLY from raw ultrasound pixels with ZERO mask dependency.
+        If `mask` is provided, it is used ONLY to compute the offline evaluation metric `cnr`.
     """
     cfg = cfg if cfg is not None else Step2Config()
     gray = ensure_grayscale(image)
@@ -234,9 +241,9 @@ def extract_agent_quality_features(
     # 1. Speckle severity (from Speckle Index Cs)
     speckle_score = float(np.clip(speckle_index / cfg.speckle_max_ref, 0.0, 1.0))
 
-    # 2. Contrast deficit (from Local Contrast, combined with CNR if mask is available)
+    # 2. Contrast deficit: strictly mask-free local contrast by default
     norm_local_c = float(np.clip(local_contrast / cfg.local_contrast_max_ref, 0.0, 1.0))
-    if mask is not None and cnr > 0.0:
+    if use_mask_for_features and mask is not None and cnr > 0.0:
         norm_cnr = float(np.clip(cnr / cfg.cnr_max_ref, 0.0, 1.0))
         effective_contrast = 0.5 * norm_local_c + 0.5 * norm_cnr
     else:
@@ -291,4 +298,131 @@ def compute_structural_preservation(original: np.ndarray, enhanced: np.ndarray) 
     return {
         "ssim": compute_ssim(enhanced, original),
         "psnr": compute_psnr(enhanced, original),
+    }
+
+
+def _gradient_magnitude(gray_uint8: np.ndarray) -> np.ndarray:
+    gx = cv2.Sobel(gray_uint8, cv2.CV_64F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray_uint8, cv2.CV_64F, 0, 1, ksize=3)
+    return np.sqrt(gx ** 2 + gy ** 2)
+
+
+def compute_clinical_preservation_metrics(
+    original: np.ndarray,
+    enhanced: np.ndarray,
+    mask: Optional[np.ndarray],
+) -> Dict[str, float]:
+    """
+    STRICTLY OFFLINE evaluation of tumor/lesion clinical property preservation before vs. after enhancement.
+    Requires a ground-truth lesion mask (never used during online inference).
+
+    Metrics computed:
+      - before_cnr, after_cnr, delta_cnr
+      - before_lesion_mean, after_lesion_mean, lesion_intensity_shift
+      - before_boundary_grad, after_boundary_grad, boundary_grad_ratio (margin sharpness)
+      - lesion_roi_ssim, lesion_roi_psnr (structural preservation inside lesion bounding box)
+      - before_shadow_ratio, after_shadow_ratio, shadow_ratio_delta (posterior acoustic shadowing)
+    """
+    nan_result = {
+        "has_valid_lesion": False,
+        "before_cnr": np.nan,
+        "after_cnr": np.nan,
+        "delta_cnr": np.nan,
+        "before_lesion_mean": np.nan,
+        "after_lesion_mean": np.nan,
+        "lesion_intensity_shift": np.nan,
+        "before_boundary_grad": np.nan,
+        "after_boundary_grad": np.nan,
+        "boundary_grad_ratio": np.nan,
+        "lesion_roi_ssim": np.nan,
+        "lesion_roi_psnr": np.nan,
+        "before_shadow_ratio": np.nan,
+        "after_shadow_ratio": np.nan,
+        "shadow_ratio_delta": np.nan,
+    }
+    if mask is None:
+        return nan_result
+
+    orig_g = ensure_grayscale(original)
+    enh_g = ensure_grayscale(enhanced)
+    if len(mask.shape) == 3:
+        mask = mask[:, :, 0]
+    if mask.shape[:2] != orig_g.shape[:2]:
+        mask = cv2.resize(mask, (orig_g.shape[1], orig_g.shape[0]), interpolation=cv2.INTER_NEAREST)
+
+    binary = (mask > 0).astype(np.uint8)
+    if int(binary.sum()) < 25 or int((binary == 0).sum()) < 25:
+        return nan_result
+
+    eps = 1e-6
+    before_cnr = compute_cnr(orig_g, binary)
+    after_cnr = compute_cnr(enh_g, binary)
+
+    b_lesion_mean = float(np.mean(orig_g[binary > 0]))
+    a_lesion_mean = float(np.mean(enh_g[binary > 0]))
+
+    # Lesion boundary ring (margin definition): dilate(3px) - erode(3px)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    dilated = cv2.dilate(binary, kernel)
+    eroded = cv2.erode(binary, kernel)
+    ring = (dilated - eroded) > 0
+    if int(ring.sum()) >= 10:
+        b_bgrad = float(np.mean(_gradient_magnitude(orig_g)[ring]))
+        a_bgrad = float(np.mean(_gradient_magnitude(enh_g)[ring]))
+        bgrad_ratio = float(a_bgrad / (b_bgrad + eps))
+    else:
+        b_bgrad, a_bgrad, bgrad_ratio = np.nan, np.nan, np.nan
+
+    # Lesion ROI SSIM & PSNR (with 8px context margin)
+    ys, xs = np.where(binary > 0)
+    h, w = orig_g.shape[:2]
+    y1, y2 = max(0, int(ys.min()) - 8), min(h, int(ys.max()) + 9)
+    x1, x2 = max(0, int(xs.min()) - 8), min(w, int(xs.max()) + 9)
+    roi_orig = orig_g[y1:y2, x1:x2]
+    roi_enh = enh_g[y1:y2, x1:x2]
+    if roi_orig.shape[0] >= 16 and roi_orig.shape[1] >= 16:
+        roi_ssim = compute_ssim(roi_enh, roi_orig)
+        roi_psnr = compute_psnr(roi_enh, roi_orig)
+    else:
+        roi_ssim, roi_psnr = np.nan, np.nan
+
+    # Posterior acoustic shadow ratio: mean intensity directly below lesion / adjacent flanking band
+    y_bot = int(ys.max())
+    x_min, x_max = int(xs.min()), int(xs.max())
+    lesion_w = max(x_max - x_min, 10)
+    sh_y1, sh_y2 = min(h, y_bot + 2), min(h, y_bot + 32)
+    if sh_y2 - sh_y1 >= 6:
+        post_patch = (orig_g[sh_y1:sh_y2, x_min:x_max + 1], enh_g[sh_y1:sh_y2, x_min:x_max + 1])
+        flank_mask = np.ones(w, dtype=bool)
+        flank_mask[max(0, x_min):min(w, x_max + 1)] = False
+        flank_lo = max(0, x_min - lesion_w)
+        flank_hi = min(w, x_max + 1 + lesion_w)
+        sel = np.zeros(w, dtype=bool)
+        sel[flank_lo:flank_hi] = True
+        sel &= flank_mask
+        if int(sel.sum()) >= 6:
+            b_sh = float(np.mean(post_patch[0]) / (np.mean(orig_g[sh_y1:sh_y2, sel]) + eps))
+            a_sh = float(np.mean(post_patch[1]) / (np.mean(enh_g[sh_y1:sh_y2, sel]) + eps))
+            d_sh = float(a_sh - b_sh)
+        else:
+            b_sh, a_sh, d_sh = np.nan, np.nan, np.nan
+    else:
+        b_sh, a_sh, d_sh = np.nan, np.nan, np.nan
+
+    return {
+        "has_valid_lesion": True,
+        "before_cnr": float(before_cnr),
+        "after_cnr": float(after_cnr),
+        "delta_cnr": float(after_cnr - before_cnr),
+        "before_lesion_mean": b_lesion_mean,
+        "after_lesion_mean": a_lesion_mean,
+        "lesion_intensity_shift": float(a_lesion_mean - b_lesion_mean),
+        "before_boundary_grad": b_bgrad,
+        "after_boundary_grad": a_bgrad,
+        "boundary_grad_ratio": bgrad_ratio,
+        "lesion_roi_ssim": float(roi_ssim),
+        "lesion_roi_psnr": float(roi_psnr),
+        "before_shadow_ratio": b_sh,
+        "after_shadow_ratio": a_sh,
+        "shadow_ratio_delta": d_sh,
     }

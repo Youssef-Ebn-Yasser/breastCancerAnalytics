@@ -11,6 +11,7 @@ For every ultrasound image in the agent development split:
 """
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -110,15 +111,24 @@ def evaluate_all_actions_for_image(
     mask: Optional[np.ndarray],
     cfg: Step2Config,
 ) -> Tuple[Dict[str, float], str, list]:
-    """Run A0..A5 on one image and determine the optimal action."""
-    before_feats = extract_agent_quality_features(image, mask=mask, cfg=cfg)
+    """
+    Run A0..A5 on one image and determine the optimal action.
+    Uses `cfg.use_mask_for_agent_features` (False by default) so the Decision Tree
+    input features remain 100% mask-free; masks are recorded offline for CNR only.
+    """
+    use_mask_feat = bool(getattr(cfg, "use_mask_for_agent_features", False))
+    before_feats = extract_agent_quality_features(
+        image, mask=mask, cfg=cfg, use_mask_for_features=use_mask_feat
+    )
 
     action_scores = {}
     action_records = []
 
     for action_id in ACTION_IDS:
         enhanced = apply_enhancement_action(image, action_id, cfg)
-        after_feats = extract_agent_quality_features(enhanced, mask=mask, cfg=cfg)
+        after_feats = extract_agent_quality_features(
+            enhanced, mask=mask, cfg=cfg, use_mask_for_features=use_mask_feat
+        )
         preservation = compute_structural_preservation(image, enhanced)
         net_score, breakdown = compute_unified_action_score(before_feats, after_feats, preservation, cfg)
 
@@ -226,7 +236,68 @@ def main():
     agent_df.to_csv(cfg.agent_dataset_csv, index=False)
     details_df.to_csv(cfg.agent_details_csv, index=False)
 
+    # Action imbalance distribution report across all splits
+    dist_rows = []
+    for sp in ("all", "train", "val", "test"):
+        sub = agent_df if sp == "all" else agent_df[agent_df["split"] == sp]
+        if sub.empty:
+            continue
+        vc = sub["best_action"].value_counts()
+        total_sp = len(sub)
+        for aid in ACTION_IDS:
+            cnt = int(vc.get(aid, 0))
+            dist_rows.append({
+                "split": sp,
+                "action_id": aid,
+                "action_name": ACTION_NAMES[aid],
+                "count": cnt,
+                "percentage": round(100.0 * cnt / max(total_sp, 1), 2),
+            })
+    dist_df = pd.DataFrame(dist_rows)
+    dist_df.to_csv(cfg.action_distribution_csv, index=False)
+
+    # Document exact Best Action Score formula, weights, penalties, and mask-free status
+    methodology = {
+        "mask_free_agent_features": not bool(getattr(cfg, "use_mask_for_agent_features", False)),
+        "mask_usage_note": (
+            "Decision Tree input features (speckle, contrast_deficit, blur, dynamic_range_deficit) "
+            "are computed STRICTLY without masks. Ground-truth masks are used ONLY offline "
+            "to log Lesion-to-Background CNR and clinical preservation metrics."
+        ),
+        "best_action_score_formula": (
+            "NetScore(a) = [sum_i w_i * (defect_before_i - defect_after_i) "
+            "+ w_snr_gain * w_speckle * max(0, (SNR_after - SNR_before)/30)] "
+            "- [w_ssim * max(0, ssim_min - SSIM) "
+            "+ w_over_blur * max(0, blur_after - blur_before) "
+            "+ w_noise_amp * max(0, speckle_after - speckle_before) "
+            "+ w_brightness * |mean_after - mean_before| / 255], "
+            "where w_i = max(defect_before_i, 0.05)^p / sum_j max(defect_before_j, 0.05)^p. "
+            "Fallback to A0 if (NetScore(best) - NetScore(A0)) < no_enhancement_margin."
+        ),
+        "normalization_bounds": {
+            "speckle_max_ref": cfg.speckle_max_ref,
+            "local_contrast_max_ref": cfg.local_contrast_max_ref,
+            "laplacian_log_max_ref": cfg.laplacian_log_max_ref,
+            "dynamic_range_span_ref": cfg.dynamic_range_span_ref,
+        },
+        "reward_and_penalty_weights": {
+            "defect_weight_power": cfg.defect_weight_power,
+            "w_snr_gain": cfg.w_snr_gain,
+            "ssim_min_threshold": cfg.ssim_min_threshold,
+            "w_ssim_penalty": cfg.w_ssim_penalty,
+            "w_over_blur_penalty": cfg.w_over_blur_penalty,
+            "w_noise_amplification_penalty": cfg.w_noise_amplification_penalty,
+            "w_brightness_shift_penalty": cfg.w_brightness_shift_penalty,
+            "no_enhancement_margin": cfg.no_enhancement_margin,
+        },
+    }
+    with open(cfg.methodology_json, "w", encoding="utf-8") as f:
+        json.dump(methodology, f, indent=2)
+
     print(f"[STAGE 2.3] Saved agent dataset to: {cfg.agent_dataset_csv}")
+    print(f"[STAGE 2.3] Mask-free features: {methodology['mask_free_agent_features']}")
+    print(f"[STAGE 2.3] Saved action distribution report to: {cfg.action_distribution_csv}")
+    print(f"[STAGE 2.3] Saved methodology/equations summary to: {cfg.methodology_json}")
     print("\nOptimal Action Distribution:")
     print(agent_df["best_action_name"].value_counts())
 

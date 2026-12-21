@@ -103,6 +103,28 @@ class Step2Config:
     # Minimum net improvement required over A0 (No Enhancement) to justify processing
     no_enhancement_margin: float = 0.025
 
+    # --- 2.1 Mask-Free Guarantee (Online Inference & Decision Tree Features) ---
+    # False => Decision Tree features (speckle, contrast_deficit, blur, dynamic_range_deficit)
+    # are computed STRICTLY without lesion masks so deployed inference is 100% mask-free.
+    # Masks are used ONLY offline for evaluation (Lesion CNR & clinical preservation).
+    use_mask_for_agent_features: bool = False
+
+    # --- 2.6 Quality-Guided Safety Verification Constraints (Proposed E6 Module) ---
+    # Strictly mask-free post-enhancement verification; if ANY constraint fails, restore original (A0).
+    safety_ssim_min: float = 0.78               # Minimum structural similarity vs. original
+    safety_psnr_min: float = 22.0               # Minimum PSNR (dB) vs. original
+    safety_min_quality_gain: float = 0.0        # Non-negative composite no-ref quality gain required
+    safety_max_speckle_increase: float = 0.05   # Max allowed increase in normalized speckle severity
+    safety_max_blur_increase: float = 0.05      # Max allowed increase in normalized blur severity
+    safety_max_brightness_shift: float = 0.12   # Max allowed |mean_after - mean_before| / 255.0
+
+    # Output files for v2 analyses
+    action_distribution_csv: Path = STEP2_DIR / "output" / "action_distribution_summary.csv"
+    methodology_json: Path = STEP2_DIR / "output" / "stage2_methodology_summary.json"
+    clinical_preservation_csv: Path = STEP2_DIR / "output" / "clinical_preservation_comparison.csv"
+    safety_summary_csv: Path = STEP2_DIR / "output" / "safety_verification_summary.csv"
+    agent_timing_csv: Path = STEP2_DIR / "output" / "agent_inference_timing.csv"
+
     # --- 2.4 Decision Tree Agent Hyperparameters ---
     dt_criterion: str = "gini"
     dt_max_depth: int = 5
