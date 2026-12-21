@@ -76,7 +76,7 @@ def main():
     agent = AdaptiveEnhancementAgent(model_path=cfg.tree_model_path, cfg=cfg)
     clf = agent.clf
 
-    df = pd.read_csv(cfg.agent_dataset_csv)
+    df = pd.read_csv(cfg.agent_dataset_csv, dtype={"patient_id": str, "image_id": str})
     eval_df = df[df["split"] == "test"].copy() if "split" in df.columns and (df["split"] == "test").any() else df.copy()
     print(f"[STAGE 2.5] Evaluating Decision Tree Agent independently on {len(eval_df)} held-out images (MASK-FREE)...")
 

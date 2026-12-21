@@ -160,7 +160,7 @@ def evaluate_all_actions_for_image(
 def load_image_table(splits_csv: Path, data_dir: Optional[str] = None, random_seed: int = 42) -> pd.DataFrame:
     """Load split table from Stage 1, or scan BUSI directory directly if standalone."""
     if splits_csv.exists():
-        return pd.read_csv(splits_csv)
+        return pd.read_csv(splits_csv, dtype={"patient_id": str, "image_id": str})
 
     from Step_1_DL_Benchmarking.dataset import create_stratified_splits, find_busi_dataset, scan_busi_directory
 
