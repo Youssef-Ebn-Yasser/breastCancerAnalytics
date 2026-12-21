@@ -16,7 +16,7 @@ else:
     STEP3_DIR = PROJECT_ROOT / "Step_3_Integration_Ablation"
 
 
-# Five Ablation Study Experiments defined in step 2.docx (Stage 3)
+# Six Ablation Study Experiments: E1 - E5 (original) + E6 (Proposed Quality-Guided Safety Agent)
 ABLATION_EXPERIMENTS: Dict[str, Dict[str, str]] = {
     "E1": {
         "name": "E1_Original_Train_Original_Test",
@@ -34,7 +34,7 @@ ABLATION_EXPERIMENTS: Dict[str, Dict[str, str]] = {
         "name": "E3_Original_Train_Agent_Test",
         "train_mode": "original",
         "test_mode": "agent",
-        "description": "Inference-Only Agent: Trained on Original Images, Tested on Agent-Enhanced Images",
+        "description": "Inference-Only Agent (Mask-Free): Trained on Original Images, Tested on Agent-Enhanced Images",
     },
     "E4": {
         "name": "E4_Agent_Train_Original_Test",
@@ -46,7 +46,13 @@ ABLATION_EXPERIMENTS: Dict[str, Dict[str, str]] = {
         "name": "E5_Agent_Train_Agent_Test",
         "train_mode": "agent",
         "test_mode": "agent",
-        "description": "Full Integrated Framework: Trained on Agent-Enhanced Images, Tested on Agent-Enhanced Images",
+        "description": "Full Integrated Framework (Mask-Free): Trained on Agent-Enhanced Images, Tested on Agent-Enhanced Images",
+    },
+    "E6": {
+        "name": "E6_Original_Train_Safety_Agent_Test",
+        "train_mode": "original",
+        "test_mode": "agent_safe",
+        "description": "Proposed Safety-Verified Agent (Mask-Free): Original Training -> Safety-Verified Agent Enhancement at Testing",
     },
 }
 
@@ -72,6 +78,13 @@ class Step3Config:
 
     # Reproducibility
     random_seed: int = 42
+
+    # Stage 1 checkpoint parity (guarantees E1 == Stage 1 and E1/E3/E6 share exact weights)
+    stage1_checkpoint_dir: Path = PROJECT_ROOT / "Step_1_DL_Benchmarking" / "output" / "checkpoints"
+    reuse_stage1_checkpoint: bool = True
+
+    # Statistical significance & bootstrap confidence intervals
+    bootstrap_n_resamples: int = 2000
 
     # Training hyperparameters for ablation re-training (kept identical to Stage 1 for fair comparison)
     batch_size: int = 16
