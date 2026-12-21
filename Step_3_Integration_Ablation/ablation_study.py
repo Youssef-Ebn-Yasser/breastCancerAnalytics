@@ -1,33 +1,41 @@
 """
-Stage 3: Ablation Study (Experiments E1 - E5).
+Stage 3: Controlled 6-Experiment Ablation Study (E1 - E6).
 
-Evaluates the impact of the Intelligent Adaptive Image Enhancement Agent during
-training and testing using the best Deep Learning classifier from Stage 1:
+Evaluates the impact of the Mask-Free Intelligent Adaptive Image Enhancement Agent
+and the proposed Quality-Guided Safety Verification module (E6):
 
-  Experiment | Training Images        | Testing Images
-  -----------+------------------------+-----------------------
-  E1         | Original Images        | Original Images
-  E2         | Fixed Enhancement      | Fixed Enhancement
-  E3         | Original Images        | Agent-Enhanced Images
-  E4         | Agent-Enhanced Images  | Original Images
-  E5         | Agent-Enhanced Images  | Agent-Enhanced Images
+  Experiment | Training Images        | Testing Images                         | Weights Shared
+  -----------+------------------------+----------------------------------------+----------------
+  E1         | Original Images        | Original Images                        | Stage 1 (orig)
+  E2         | Fixed Enhancement (A2) | Fixed Enhancement (A2)                 | Trained (fixed)
+  E3         | Original Images        | Agent-Enhanced (Mask-Free)             | Same as E1
+  E4         | Agent-Enhanced         | Original Images                        | Same as E5
+  E5         | Agent-Enhanced         | Agent-Enhanced (Mask-Free)             | Trained (agent)
+  E6         | Original Images        | Safety-Verified Agent (Accept/Rollback)| Same as E1
 
-Metrics computed for every experiment:
-  Accuracy, Precision, Recall (Sensitivity), Specificity, F1-score, AUC.
+Also computes:
+  - 95% Stratified Bootstrap Confidence Intervals (2,000 resamples)
+  - McNemar's test & DeLong / Paired Bootstrap ROC-AUC significance tests
+  - E6 Safety Verification acceptance/rollback statistics & reasons
+  - End-to-end inference efficiency (ms/image & FPS)
 """
 
 import argparse
 import json
 import os
 import sys
+import time
+from collections import Counter
 from pathlib import Path
 from typing import Callable, Optional
 
+import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+from PIL import Image
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent if "__file__" in globals() else Path.cwd()
 if str(PROJECT_ROOT) not in sys.path:
@@ -37,10 +45,12 @@ if "Step1Config" not in globals():
     from Step_1_DL_Benchmarking.config import Step1Config
 if "create_dataloaders" not in globals() or "scan_busi_directory" not in globals():
     from Step_1_DL_Benchmarking.dataset import (
+        build_transforms,
         compute_class_weights,
         create_dataloaders,
         create_stratified_splits,
         scan_busi_directory,
+        verify_no_patient_leakage,
     )
 if "build_model" not in globals() or "convert_to_dsbn" not in globals():
     from Step_1_DL_Benchmarking.models import (
@@ -67,6 +77,12 @@ if "Step3Config" not in globals() or "ABLATION_EXPERIMENTS" not in globals():
     except ImportError:
         from config import ABLATION_EXPERIMENTS, Step3Config
 
+if "run_ablation_statistical_suite" not in globals():
+    try:
+        from .statistical_analysis import run_ablation_statistical_suite
+    except ImportError:
+        from statistical_analysis import run_ablation_statistical_suite
+
 
 def _action_to_domain_id(action_id: str) -> int:
     try:
@@ -83,8 +99,8 @@ def build_preprocessor(
     return_domain: bool = False,
 ) -> Optional[Callable]:
     """
-    Create image_preprocessor(gray_uint8, mask) -> enhanced_gray_uint8
-    (or (enhanced_gray_uint8, domain_id) when return_domain=True for DSBN).
+    Create strictly MASK-FREE image_preprocessor(gray_uint8, mask=None)
+    for 'original', 'fixed', 'agent', or 'agent_safe' (E6).
     """
     if mode == "original":
         if return_domain:
@@ -95,13 +111,17 @@ def build_preprocessor(
         if return_domain:
             return lambda img, mask=None: (apply_enhancement_action(img, fixed_action, step2_cfg), dom)
         return lambda img, mask=None: apply_enhancement_action(img, fixed_action, step2_cfg)
-    if mode == "agent":
+    if mode in ("agent", "agent_safe"):
+        use_safe = (mode == "agent_safe")
         if return_domain:
             def _agent_with_domain(img, mask=None):
-                enh, meta = agent.enhance(img, mask=mask, return_metadata=True)
+                # Enforce mask=None strictly for mask-free online inference
+                enh, meta = agent.enhance(img, mask=None, return_metadata=True, use_safety_verification=use_safe)
                 return enh, _action_to_domain_id(meta["action_id"])
             return _agent_with_domain
-        return lambda img, mask=None: agent.enhance(img, mask=mask, return_metadata=False)
+        return lambda img, mask=None: agent.enhance(
+            img, mask=None, return_metadata=False, use_safety_verification=use_safe
+        )
     raise ValueError(f"Unknown preprocessing mode: {mode}")
 
 
@@ -116,20 +136,20 @@ def resolve_best_model_name(step3_cfg: Step3Config, override_model: Optional[str
 
 
 def plot_ablation_results(results_df: pd.DataFrame, save_path: Path) -> None:
-    """Generate grouped bar chart comparing Accuracy, Precision, Recall, and F1-score across E1-E5."""
+    """Generate grouped bar chart comparing Accuracy, Precision, Recall, and F1-score across E1-E6."""
     metrics = ["accuracy", "precision", "recall", "f1_score"]
     labels = ["Accuracy", "Precision", "Recall", "F1-score"]
     x = np.arange(len(results_df))
-    width = 0.18
+    width = 0.19
 
-    plt.figure(figsize=(12, 6))
+    plt.figure(figsize=(13, 6))
     for i, (m, lbl) in enumerate(zip(metrics, labels)):
         plt.bar(x + (i - 1.5) * width, results_df[m].values, width, label=lbl)
 
     plt.xticks(x, results_df["experiment"].values, fontsize=11, fontweight="bold")
     plt.ylim(0.0, 1.05)
     plt.ylabel("Score")
-    plt.title("Stage 3 Ablation Study (E1 - E5): Classification Performance Comparison", fontsize=13, fontweight="bold")
+    plt.title("Stage 3 Ablation Study (E1 - E6): Classification Performance Comparison", fontsize=13, fontweight="bold")
     plt.legend(loc="lower right")
     plt.grid(axis="y", linestyle="--", alpha=0.5)
     plt.tight_layout()
@@ -137,8 +157,79 @@ def plot_ablation_results(results_df: pd.DataFrame, save_path: Path) -> None:
     plt.close()
 
 
+def benchmark_e6_safety_and_timing(
+    test_df: pd.DataFrame,
+    agent: AdaptiveEnhancementAgent,
+    model: nn.Module,
+    step1_cfg: Step1Config,
+    device: torch.device,
+) -> tuple:
+    """
+    Collect exact E6 safety verification statistics (accept/rollback + reasons) and
+    end-to-end per-image inference latency (IQA, Tree, Enhance, Safety, Classifier, Total).
+    """
+    transform = build_transforms(step1_cfg, is_train=False)
+    model.eval()
+    timing_rows = []
+    reason_counter = Counter()
+    n_non_a0 = 0
+    n_accepted = 0
+    n_rolled_back = 0
+
+    for _, row in test_df.iterrows():
+        img = cv2.imread(row["file_path"], cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            continue
+        enh, meta = agent.enhance(img, mask=None, return_metadata=True, use_safety_verification=True)
+
+        if meta["proposed_action_id"] != "A0":
+            n_non_a0 += 1
+            if meta["safety_rollback"]:
+                n_rolled_back += 1
+                for r in meta["rollback_reasons"]:
+                    reason_counter[r] += 1
+            else:
+                n_accepted += 1
+
+        t_cls = time.perf_counter()
+        rgb = cv2.cvtColor(enh, cv2.COLOR_GRAY2RGB)
+        t_img = transform(Image.fromarray(rgb)).unsqueeze(0).to(device)
+        with torch.no_grad():
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+            _ = model(t_img)
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+        cls_ms = (time.perf_counter() - t_cls) * 1000.0
+
+        t_rec = dict(meta["timing_ms"])
+        t_rec["classifier_ms"] = cls_ms
+        t_rec["total_e2e_ms"] = t_rec["total_agent_ms"] + cls_ms
+        timing_rows.append(t_rec)
+
+    safety_rows = [
+        {"metric": "total_test_images", "value": int(len(timing_rows))},
+        {"metric": "proposed_enhancements_non_A0", "value": int(n_non_a0)},
+        {"metric": "safety_accepted_non_A0", "value": int(n_accepted)},
+        {"metric": "safety_rolled_back_to_A0", "value": int(n_rolled_back)},
+        {"metric": "acceptance_rate_pct", "value": round(100.0 * n_accepted / max(n_non_a0, 1), 2)},
+        {"metric": "rollback_rate_pct", "value": round(100.0 * n_rolled_back / max(n_non_a0, 1), 2)},
+    ]
+    for r_name, r_cnt in reason_counter.most_common():
+        safety_rows.append({"metric": f"rollback_reason:{r_name}", "value": int(r_cnt)})
+
+    t_df = pd.DataFrame(timing_rows)
+    timing_summary = pd.DataFrame({
+        "component": list(t_df.columns),
+        "mean_ms": [float(t_df[c].mean()) for c in t_df.columns],
+        "std_ms": [float(t_df[c].std()) for c in t_df.columns],
+        "p95_ms": [float(np.percentile(t_df[c], 95)) for c in t_df.columns],
+    })
+    return pd.DataFrame(safety_rows), timing_summary
+
+
 def parse_args():
-    parser = argparse.ArgumentParser(description="Stage 3: Run 5-Experiment Ablation Study (E1 - E5)")
+    parser = argparse.ArgumentParser(description="Stage 3: Run 6-Experiment Ablation Study (E1 - E6)")
     parser.add_argument("--model", type=str, default=None, help="Override best classifier name from Stage 1")
     parser.add_argument("--data-dir", type=str, default=None, help="Optional dataset directory (if splits CSV absent)")
     parser.add_argument("--splits-csv", type=str, default=None, help="Optional path to Stage 1 busi_splits.csv")
@@ -147,6 +238,7 @@ def parse_args():
     parser.add_argument("--batch-size", type=int, default=None, help="Override batch size")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for reproducibility")
     parser.add_argument("--use-dsbn", action="store_true", help="Enable optional Domain-Specific BatchNorm (default: False)")
+    parser.add_argument("--no-reuse-stage1", action="store_true", help="Force re-training E1 instead of reusing Stage 1 weights")
     args, _ = parser.parse_known_args()
     return args
 
@@ -168,6 +260,8 @@ def main():
     if args.seed is not None:
         step3_cfg.random_seed = args.seed
         step1_cfg.random_seed = args.seed
+    if args.no_reuse_stage1:
+        step3_cfg.reuse_stage1_checkpoint = False
     use_dsbn = bool(args.use_dsbn)
 
     # Sync shared training hyperparameters into step1_cfg used by trainer
@@ -204,6 +298,7 @@ def main():
             )
     else:
         splits_df = pd.read_csv(step3_cfg.stage1_splits_csv)
+        verify_no_patient_leakage(splits_df, raise_on_leak=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     best_model_name = resolve_best_model_name(step3_cfg, args.model)
@@ -215,16 +310,31 @@ def main():
     step1_cfg.class_names = present_classes
     step1_cfg.num_classes = len(present_classes)
     train_df = splits_df[splits_df["split"] == "train"]
+    test_df = splits_df[splits_df["split"] == "test"].reset_index(drop=True)
     class_weights = compute_class_weights(train_df, num_classes=step1_cfg.num_classes)
 
     suffix = "_dsbn" if use_dsbn else ""
-    print(f"[STAGE 3] Classifier: {best_model_name} | DSBN: {use_dsbn} | Seed: {step3_cfg.random_seed} | "
-          f"Fixed Baseline (E2): {step3_cfg.fixed_enhancement_action} ({ACTION_NAMES[step3_cfg.fixed_enhancement_action]})")
+    tag = f"{best_model_name}{suffix}"
+    print(
+        f"[STAGE 3] Classifier: {best_model_name} | DSBN: {use_dsbn} | Seed: {step3_cfg.random_seed} | "
+        f"Reuse Stage 1 ckpt: {step3_cfg.reuse_stage1_checkpoint} | "
+        f"Fixed (E2): {step3_cfg.fixed_enhancement_action} ({ACTION_NAMES[step3_cfg.fixed_enhancement_action]})"
+    )
 
-    # Cache trained checkpoints by train_mode so E1/E3 share the Original-trained model
-    # and E4/E5 share the Agent-trained model (fair, controlled ablation)
+    # Cache trained checkpoints by train_mode so E1/E3/E6 share the EXACT SAME Original-trained model
+    # and E4/E5 share the EXACT SAME Agent-trained model (strictly controlled ablation).
     trained_ckpts = {}
+    stage1_orig_ckpt = step3_cfg.stage1_checkpoint_dir / f"{best_model_name}_best.pt"
+    if step3_cfg.reuse_stage1_checkpoint and (not use_dsbn) and stage1_orig_ckpt.exists():
+        cand = torch.load(stage1_orig_ckpt, map_location="cpu")
+        if int(cand.get("seed", step3_cfg.random_seed)) == int(step3_cfg.random_seed):
+            trained_ckpts["original"] = stage1_orig_ckpt
+            print(f"[STAGE 3] Reusing EXACT Stage 1 checkpoint for E1/E3/E6: {stage1_orig_ckpt}")
+
     ablation_rows = []
+    exp_preds = {}
+    exp_probs = {}
+    y_true_ref = None
     num_domains = len(ACTION_NAMES)
 
     for exp_id, exp_cfg in ABLATION_EXPERIMENTS.items():
@@ -235,7 +345,6 @@ def main():
         train_prep = build_preprocessor(train_mode, agent, step2_cfg, step3_cfg.fixed_enhancement_action, return_domain=use_dsbn)
         test_prep = build_preprocessor(test_mode, agent, step2_cfg, step3_cfg.fixed_enhancement_action, return_domain=use_dsbn)
 
-        # Validation matches training distribution during model selection
         train_loader, val_loader, _ = create_dataloaders(
             splits_df, step1_cfg, train_preprocessor=train_prep, eval_preprocessor=train_prep, return_domain=use_dsbn
         )
@@ -243,7 +352,7 @@ def main():
             splits_df, step1_cfg, train_preprocessor=train_prep, eval_preprocessor=test_prep, return_domain=use_dsbn
         )
 
-        ckpt_path = step3_cfg.checkpoint_dir / f"{best_model_name}{suffix}_trained_on_{train_mode}.pt"
+        ckpt_path = step3_cfg.checkpoint_dir / f"{tag}_trained_on_{train_mode}.pt"
 
         if train_mode not in trained_ckpts:
             set_seed(step3_cfg.random_seed)
@@ -261,7 +370,7 @@ def main():
             )
             trained_ckpts[train_mode] = ckpt_path
 
-        # Evaluate the trained model for this train_mode on this experiment's test_loader
+        # Load exact checkpoint for this train_mode and evaluate on this experiment's test_loader
         model = build_model(best_model_name, step1_cfg)
         if use_dsbn:
             convert_to_dsbn(model, num_domains=num_domains)
@@ -269,16 +378,35 @@ def main():
         ckpt = torch.load(trained_ckpts[train_mode], map_location=device)
         model.load_state_dict(ckpt["state_dict"])
 
-        # For E3 with DSBN (trained only on Original/A0, tested on Agent), calibrate BN stats on unlabeled agent val split
-        if use_dsbn and train_mode == "original" and test_mode == "agent":
-            print("  [DSBN] Calibrating per-action BN stats on unlabeled agent-enhanced validation split (AdaBN)...")
+        # For E3/E6 with DSBN, calibrate per-action BN stats on unlabeled agent val split (AdaBN)
+        if use_dsbn and train_mode == "original" and test_mode in ("agent", "agent_safe"):
+            print(f"  [DSBN] Calibrating per-action BN stats on unlabeled {test_mode} validation split (AdaBN)...")
             calibrate_dsbn_from_loader(model, test_domain_val_loader, device, source_domain=0)
 
         weight = class_weights.to(device) if step1_cfg.use_class_weights else None
         criterion = nn.CrossEntropyLoss(weight=weight, label_smoothing=step1_cfg.label_smoothing)
-        _, metrics = evaluate_model(
-            model, test_loader, criterion, device, step1_cfg.num_classes, threshold=0.50
+        _, metrics, y_true, y_prob = evaluate_model(
+            model, test_loader, criterion, device, step1_cfg.num_classes,
+            threshold=0.50, return_arrays=True,
         )
+        y_pred = (y_prob[:, 1] >= 0.50).astype(int) if step1_cfg.num_classes == 2 else np.argmax(y_prob, axis=1)
+        y_true_ref = y_true
+        exp_preds[exp_id] = y_pred
+        exp_probs[exp_id] = y_prob
+
+        # For E6, collect safety rollback statistics and end-to-end latency breakdown
+        if exp_id == "E6":
+            safety_df, timing_df = benchmark_e6_safety_and_timing(
+                test_df, agent, model, step1_cfg, device
+            )
+            safety_csv = step3_cfg.output_dir / f"stage3_e6_safety_stats_{tag}.csv"
+            timing_csv = step3_cfg.output_dir / f"stage3_inference_timing_{tag}.csv"
+            safety_df.to_csv(safety_csv, index=False)
+            timing_df.to_csv(timing_csv, index=False)
+            print(f"  [E6 SAFETY] Stats saved to: {safety_csv}")
+            print(safety_df.to_string(index=False))
+            e2e_ms = float(timing_df.loc[timing_df["component"] == "total_e2e_ms", "mean_ms"].iloc[0])
+            print(f"  [EFFICIENCY] Mean End-to-End Latency: {e2e_ms:.2f} ms/img ({1000.0 / max(e2e_ms, 1e-6):.1f} FPS)")
 
         ablation_rows.append({
             "seed": step3_cfg.random_seed,
@@ -287,6 +415,7 @@ def main():
             "use_dsbn": use_dsbn,
             "training_data": train_mode,
             "testing_data": test_mode,
+            "checkpoint_used": Path(trained_ckpts[train_mode]).name,
             "accuracy": metrics["accuracy"],
             "precision": metrics["precision"],
             "recall": metrics["recall"],
@@ -299,18 +428,39 @@ def main():
     results_df.to_csv(step3_cfg.ablation_results_csv, index=False)
     plot_ablation_results(results_df, step3_cfg.ablation_plot_path)
 
-    # Also save model-specific copies so running all 3 models never overwrites previous results
-    model_csv = step3_cfg.output_dir / f"stage3_ablation_{best_model_name}{suffix}.csv"
-    model_png = step3_cfg.output_dir / f"stage3_ablation_{best_model_name}{suffix}.png"
+    model_csv = step3_cfg.output_dir / f"stage3_ablation_{tag}.csv"
+    model_png = step3_cfg.output_dir / f"stage3_ablation_{tag}.png"
     results_df.to_csv(model_csv, index=False)
     plot_ablation_results(results_df, model_png)
 
+    # Save per-sample predictions & run Bootstrap CIs + McNemar + DeLong/Bootstrap AUC tests
+    npz_path = step3_cfg.output_dir / f"stage3_predictions_{tag}.npz"
+    np.savez(
+        npz_path,
+        y_true=y_true_ref,
+        **{f"pred_{k}": v for k, v in exp_preds.items()},
+        **{f"prob_{k}": v for k, v in exp_probs.items()},
+    )
+    ci_df, tests_df = run_ablation_statistical_suite(
+        y_true_ref, exp_preds, exp_probs,
+        num_classes=step1_cfg.num_classes,
+        n_resamples=step3_cfg.bootstrap_n_resamples,
+        random_seed=step3_cfg.random_seed,
+    )
+    ci_csv = step3_cfg.output_dir / f"stage3_bootstrap_ci_{tag}.csv"
+    tests_csv = step3_cfg.output_dir / f"stage3_statistical_tests_{tag}.csv"
+    ci_df.to_csv(ci_csv, index=False)
+    tests_df.to_csv(tests_csv, index=False)
+
     print("\n" + "=" * 80)
-    print(f"STAGE 3 ABLATION STUDY RESULTS (E1 - E5) | {best_model_name}{suffix}")
+    print(f"STAGE 3 ABLATION STUDY RESULTS (E1 - E6) | {tag}")
     print("=" * 80)
-    print(results_df.to_string(index=False))
+    print(results_df.drop(columns=["checkpoint_used"]).to_string(index=False))
+    print("\n[STATISTICAL SIGNIFICANCE TESTS]")
+    print(tests_df.to_string(index=False))
     print(f"\n[STAGE 3] Saved results to: {model_csv}")
-    print(f"[STAGE 3] Saved comparison plot to: {model_png}")
+    print(f"[STAGE 3] Saved 95% bootstrap CIs to: {ci_csv}")
+    print(f"[STAGE 3] Saved significance tests to: {tests_csv}")
 
 
 if __name__ == "__main__":
