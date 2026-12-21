@@ -174,8 +174,10 @@ def train_and_evaluate_single_model(
     num_domains: int = 6,
 ) -> Dict[str, float]:
     """Train a single architecture and evaluate best weights on test set."""
+    # Reset RNG immediately before EVERY model so Stage 1 and Stage 3 E1 are 100% identical
+    set_seed(cfg.random_seed)
     tag = f"{model_name} (DSBN)" if use_dsbn else model_name
-    print(f"\n[STAGE 1] Training model: {tag}")
+    print(f"\n[STAGE 1] Training model: {tag} (seed={cfg.random_seed})")
     model = build_model(model_name, cfg)
     if use_dsbn:
         n_rep = convert_to_dsbn(model, num_domains=num_domains)
@@ -218,6 +220,8 @@ def train_and_evaluate_single_model(
             os.makedirs(checkpoint_path.parent, exist_ok=True)
             torch.save({
                 "model_name": model_name,
+                "seed": int(cfg.random_seed),
+                "use_dsbn": bool(use_dsbn),
                 "state_dict": model.state_dict(),
                 "val_metrics": val_metrics,
                 "epoch": epoch,
