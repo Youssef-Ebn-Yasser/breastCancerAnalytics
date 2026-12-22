@@ -17,6 +17,7 @@ Reports:
 
 import argparse
 import os
+import copy
 from collections import Counter
 from pathlib import Path
 
@@ -58,8 +59,95 @@ def parse_args():
     parser.add_argument("--dataset-csv", type=str, default=None, help="Path to agent_training_dataset.csv")
     parser.add_argument("--model-path", type=str, default=None, help="Path to decision_tree_agent.joblib")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for reproducibility")
+    parser.add_argument("--local-contrast-ref", type=float, default=None, help="Override local_contrast_max_ref bound")
+    parser.add_argument("--safety-psnr-min", type=float, default=None, help="Override safety_psnr_min (dB)")
+    parser.add_argument("--safety-speckle-max", type=float, default=None, help="Override safety_max_speckle_increase")
+    parser.add_argument("--no-psnr-sweep", action="store_true", help="Skip PSNR threshold sweep CSV export")
     args, _ = parser.parse_known_args()
     return args
+
+
+def run_safety_psnr_sweep(
+    eval_df: pd.DataFrame,
+    agent: AdaptiveEnhancementAgent,
+    cfg: Step2Config,
+    psnr_values=None,
+) -> pd.DataFrame:
+    """
+    Ablate safety_psnr_min across multiple thresholds (e.g., 18/19/20/22 dB) on the
+    held-out test split to quantify the acceptance-rate vs. clinical-preservation tradeoff.
+    """
+    if psnr_values is None:
+        psnr_values = getattr(cfg, "safety_psnr_sweep_values", (18.0, 19.0, 20.0, 22.0))
+
+    # Cache loaded images/masks & standard enhanced outputs once for fast sweeping
+    cached = []
+    for _, row in eval_df.iterrows():
+        img = cv2.imread(row["file_path"], cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            continue
+        mask = None
+        mask_path = row.get("mask_path", "")
+        if isinstance(mask_path, str) and mask_path and os.path.exists(mask_path):
+            mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+        enh_std, meta_std = agent.enhance(img, mask=None, return_metadata=True, use_safety_verification=False)
+        before_feats = meta_std["quality_features"]
+        cached.append((img, mask, enh_std, meta_std["action_id"], before_feats))
+
+    sweep_rows = []
+    orig_psnr = cfg.safety_psnr_min
+    try:
+        for psnr_thr in psnr_values:
+            sweep_cfg = copy.copy(cfg)
+            sweep_cfg.safety_psnr_min = float(psnr_thr)
+            agent.cfg = sweep_cfg
+
+            n_non_a0 = 0
+            n_accepted = 0
+            n_rolled_back = 0
+            ssims, q_deltas, sp_deltas, roi_ssims, cnr_deltas = [], [], [], [], []
+            for img, mask, enh_std, act_id, before_feats in cached:
+                if act_id == "A0":
+                    enh_out = img
+                else:
+                    n_non_a0 += 1
+                    ok, _, sm = agent.verify_enhancement_safety(img, enh_std, before_feats, act_id)
+                    if ok:
+                        n_accepted += 1
+                        enh_out = enh_std
+                    else:
+                        n_rolled_back += 1
+                        enh_out = img
+                after_f = extract_agent_quality_features(enh_out, mask=None, cfg=sweep_cfg, use_mask_for_features=False)
+                pres = compute_structural_preservation(img, enh_out)
+                ssims.append(pres["ssim"])
+                q_deltas.append(after_f["composite_quality"] - before_feats["composite_quality"])
+                sp_deltas.append(after_f["speckle_index"] - before_feats["speckle_index"])
+                if mask is not None:
+                    clin = compute_clinical_preservation_metrics(img, enh_out, mask)
+                    if clin["has_valid_lesion"]:
+                        roi_ssims.append(clin["lesion_roi_ssim"])
+                        cnr_deltas.append(clin["delta_cnr"])
+
+            sweep_rows.append({
+                "safety_psnr_min_db": float(psnr_thr),
+                "safety_max_speckle_increase": float(sweep_cfg.safety_max_speckle_increase),
+                "proposed_non_A0": int(n_non_a0),
+                "accepted_non_A0": int(n_accepted),
+                "rolled_back_to_A0": int(n_rolled_back),
+                "acceptance_rate_pct": round(100.0 * n_accepted / max(n_non_a0, 1), 2),
+                "rollback_rate_pct": round(100.0 * n_rolled_back / max(n_non_a0, 1), 2),
+                "mean_ssim": round(float(np.mean(ssims)) if ssims else float("nan"), 4),
+                "mean_lesion_roi_ssim": round(float(np.mean(roi_ssims)) if roi_ssims else float("nan"), 4),
+                "mean_delta_cnr": round(float(np.mean(cnr_deltas)) if cnr_deltas else float("nan"), 4),
+                "mean_delta_composite_q": round(float(np.mean(q_deltas)) if q_deltas else float("nan"), 4),
+                "mean_delta_speckle_cs": round(float(np.mean(sp_deltas)) if sp_deltas else float("nan"), 4),
+            })
+    finally:
+        cfg.safety_psnr_min = orig_psnr
+        agent.cfg = cfg
+
+    return pd.DataFrame(sweep_rows)
 
 
 def main():
@@ -71,6 +159,12 @@ def main():
         cfg.tree_model_path = Path(args.model_path)
     if args.seed is not None:
         cfg.random_seed = args.seed
+    if args.local_contrast_ref is not None:
+        cfg.local_contrast_max_ref = float(args.local_contrast_ref)
+    if args.safety_psnr_min is not None:
+        cfg.safety_psnr_min = float(args.safety_psnr_min)
+    if args.safety_speckle_max is not None:
+        cfg.safety_max_speckle_increase = float(args.safety_speckle_max)
 
     os.makedirs(cfg.output_dir, exist_ok=True)
     agent = AdaptiveEnhancementAgent(model_path=cfg.tree_model_path, cfg=cfg)
@@ -279,6 +373,13 @@ def main():
 
     print(f"\n[STAGE 2.5] Saved independent evaluation summary to: {cfg.eval_summary_csv}")
     print(summary_df.to_string(index=False))
+
+    # Optional PSNR safety-threshold sweep (ablation table for Q1 reviewers)
+    if not args.no_psnr_sweep:
+        sweep_df = run_safety_psnr_sweep(eval_df, agent, cfg)
+        sweep_df.to_csv(cfg.safety_sweep_csv, index=False)
+        print(f"\n[STAGE 2.5] Safety PSNR Threshold Sweep (saved to {cfg.safety_sweep_csv}):")
+        print(sweep_df.to_string(index=False))
 
 
 if __name__ == "__main__":
