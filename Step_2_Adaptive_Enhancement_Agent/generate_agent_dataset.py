@@ -174,6 +174,7 @@ def parse_args():
     parser.add_argument("--splits-csv", type=str, default=None, help="Path to Stage 1 busi_splits.csv")
     parser.add_argument("--data-dir", type=str, default=None, help="Fallback BUSI directory if splits CSV not found")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for reproducibility")
+    parser.add_argument("--local-contrast-ref", type=float, default=None, help="Override local_contrast_max_ref bound")
     args, _ = parser.parse_known_args()
     return args
 
@@ -185,11 +186,16 @@ def main():
         cfg.splits_csv = Path(args.splits_csv)
     if args.seed is not None:
         cfg.random_seed = args.seed
+    if args.local_contrast_ref is not None:
+        cfg.local_contrast_max_ref = float(args.local_contrast_ref)
 
     np.random.seed(cfg.random_seed)
     os.makedirs(cfg.output_dir, exist_ok=True)
     df = load_image_table(cfg.splits_csv, data_dir=args.data_dir, random_seed=cfg.random_seed)
-    print(f"[STAGE 2.3] Generating agent learning dataset for {len(df)} ultrasound images (seed={cfg.random_seed})...")
+    print(
+        f"[STAGE 2.3] Generating agent learning dataset for {len(df)} ultrasound images "
+        f"(seed={cfg.random_seed}, local_contrast_max_ref={cfg.local_contrast_max_ref:.3f})..."
+    )
 
     dataset_rows = []
     detail_rows = []
