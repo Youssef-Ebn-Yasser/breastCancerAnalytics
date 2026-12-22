@@ -73,9 +73,9 @@ if "apply_enhancement_action" not in globals():
 
 if "Step3Config" not in globals() or "ABLATION_EXPERIMENTS" not in globals():
     try:
-        from .config import ABLATION_EXPERIMENTS, Step3Config
+        from .config import ABLATION_EXPERIMENTS, EXTRA_FIXED_BASELINES, Step3Config
     except ImportError:
-        from config import ABLATION_EXPERIMENTS, Step3Config
+        from config import ABLATION_EXPERIMENTS, EXTRA_FIXED_BASELINES, Step3Config
 
 if "run_ablation_statistical_suite" not in globals():
     try:
@@ -149,7 +149,7 @@ def plot_ablation_results(results_df: pd.DataFrame, save_path: Path) -> None:
     plt.xticks(x, results_df["experiment"].values, fontsize=11, fontweight="bold")
     plt.ylim(0.0, 1.05)
     plt.ylabel("Score")
-    plt.title("Stage 3 Ablation Study (E1 - E6): Classification Performance Comparison", fontsize=13, fontweight="bold")
+    plt.title("Stage 3 Ablation Study (E1 - E7): Classification Performance Comparison", fontsize=13, fontweight="bold")
     plt.legend(loc="lower right")
     plt.grid(axis="y", linestyle="--", alpha=0.5)
     plt.tight_layout()
@@ -229,14 +229,18 @@ def benchmark_e6_safety_and_timing(
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Stage 3: Run 6-Experiment Ablation Study (E1 - E6)")
+    parser = argparse.ArgumentParser(description="Stage 3: Run 7-Experiment Ablation Study (E1 - E7)")
     parser.add_argument("--model", type=str, default=None, help="Override best classifier name from Stage 1")
     parser.add_argument("--data-dir", type=str, default=None, help="Optional dataset directory (if splits CSV absent)")
     parser.add_argument("--splits-csv", type=str, default=None, help="Optional path to Stage 1 busi_splits.csv")
     parser.add_argument("--fixed-action", type=str, default=None, help="Fixed enhancement action ID for E2 (default: A2)")
+    parser.add_argument("--extra-baselines", action="store_true", help="Also run fixed Bilateral (E2_A1) and SRAD (E2_A5) baselines")
     parser.add_argument("--epochs", type=int, default=None, help="Override training epochs")
     parser.add_argument("--batch-size", type=int, default=None, help="Override batch size")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for reproducibility")
+    parser.add_argument("--local-contrast-ref", type=float, default=None, help="Override Step2 local_contrast_max_ref")
+    parser.add_argument("--safety-psnr-min", type=float, default=None, help="Override Step2 safety_psnr_min (dB)")
+    parser.add_argument("--safety-speckle-max", type=float, default=None, help="Override Step2 safety_max_speckle_increase")
     parser.add_argument("--use-dsbn", action="store_true", help="Enable optional Domain-Specific BatchNorm (default: False)")
     parser.add_argument("--no-reuse-stage1", action="store_true", help="Force re-training E1 instead of reusing Stage 1 weights")
     args, _ = parser.parse_known_args()
@@ -260,6 +264,12 @@ def main():
     if args.seed is not None:
         step3_cfg.random_seed = args.seed
         step1_cfg.random_seed = args.seed
+    if args.local_contrast_ref is not None:
+        step2_cfg.local_contrast_max_ref = float(args.local_contrast_ref)
+    if args.safety_psnr_min is not None:
+        step2_cfg.safety_psnr_min = float(args.safety_psnr_min)
+    if args.safety_speckle_max is not None:
+        step2_cfg.safety_max_speckle_increase = float(args.safety_speckle_max)
     if args.no_reuse_stage1:
         step3_cfg.reuse_stage1_checkpoint = False
     use_dsbn = bool(args.use_dsbn)
@@ -337,13 +347,27 @@ def main():
     y_true_ref = None
     num_domains = len(ACTION_NAMES)
 
-    for exp_id, exp_cfg in ABLATION_EXPERIMENTS.items():
+    experiments_to_run = dict(ABLATION_EXPERIMENTS)
+    if args.extra_baselines:
+        for base_id, base_action in EXTRA_FIXED_BASELINES.items():
+            experiments_to_run[base_id] = {
+                "name": f"{base_id}_Fixed_{base_action}_Train_Test",
+                "train_mode": f"fixed_{base_action}",
+                "test_mode": f"fixed_{base_action}",
+                "fixed_action": base_action,
+                "description": f"Extra Fixed Baseline ({base_action}: {ACTION_NAMES.get(base_action, base_action)})",
+            }
+
+    for exp_id, exp_cfg in experiments_to_run.items():
         train_mode = exp_cfg["train_mode"]
         test_mode = exp_cfg["test_mode"]
+        local_fixed_action = exp_cfg.get("fixed_action", step3_cfg.fixed_enhancement_action)
+        eff_train_mode = "fixed" if train_mode.startswith("fixed_") else train_mode
+        eff_test_mode = "fixed" if test_mode.startswith("fixed_") else test_mode
         print(f"\n[STAGE 3] Running {exp_id}: Train={train_mode} | Test={test_mode}")
 
-        train_prep = build_preprocessor(train_mode, agent, step2_cfg, step3_cfg.fixed_enhancement_action, return_domain=use_dsbn)
-        test_prep = build_preprocessor(test_mode, agent, step2_cfg, step3_cfg.fixed_enhancement_action, return_domain=use_dsbn)
+        train_prep = build_preprocessor(eff_train_mode, agent, step2_cfg, local_fixed_action, return_domain=use_dsbn)
+        test_prep = build_preprocessor(eff_test_mode, agent, step2_cfg, local_fixed_action, return_domain=use_dsbn)
 
         train_loader, val_loader, _ = create_dataloaders(
             splits_df, step1_cfg, train_preprocessor=train_prep, eval_preprocessor=train_prep, return_domain=use_dsbn
@@ -378,9 +402,9 @@ def main():
         ckpt = torch.load(trained_ckpts[train_mode], map_location=device)
         model.load_state_dict(ckpt["state_dict"])
 
-        # For E3/E6 with DSBN, calibrate per-action BN stats on unlabeled agent val split (AdaBN)
-        if use_dsbn and train_mode == "original" and test_mode in ("agent", "agent_safe"):
-            print(f"  [DSBN] Calibrating per-action BN stats on unlabeled {test_mode} validation split (AdaBN)...")
+        # For E3/E6/E7 with DSBN, calibrate per-action BN stats on unlabeled agent val split (AdaBN)
+        if use_dsbn and eff_train_mode == "original" and eff_test_mode in ("agent", "agent_safe"):
+            print(f"  [DSBN] Calibrating per-action BN stats on unlabeled {eff_test_mode} validation split (AdaBN)...")
             calibrate_dsbn_from_loader(model, test_domain_val_loader, device, source_domain=0)
 
         weight = class_weights.to(device) if step1_cfg.use_class_weights else None
@@ -394,19 +418,21 @@ def main():
         exp_preds[exp_id] = y_pred
         exp_probs[exp_id] = y_prob
 
-        # For E6, collect safety rollback statistics and end-to-end latency breakdown
-        if exp_id == "E6":
+        # For E6 / E7, collect safety rollback statistics and end-to-end latency breakdown
+        if exp_id in ("E6", "E7"):
             safety_df, timing_df = benchmark_e6_safety_and_timing(
                 test_df, agent, model, step1_cfg, device
             )
-            safety_csv = step3_cfg.output_dir / f"stage3_e6_safety_stats_{tag}.csv"
-            timing_csv = step3_cfg.output_dir / f"stage3_inference_timing_{tag}.csv"
+            tag_exp = exp_id.lower()
+            safety_csv = step3_cfg.output_dir / f"stage3_{tag_exp}_safety_stats_{tag}.csv"
             safety_df.to_csv(safety_csv, index=False)
-            timing_df.to_csv(timing_csv, index=False)
-            print(f"  [E6 SAFETY] Stats saved to: {safety_csv}")
+            if exp_id == "E6":
+                timing_csv = step3_cfg.output_dir / f"stage3_inference_timing_{tag}.csv"
+                timing_df.to_csv(timing_csv, index=False)
+                e2e_ms = float(timing_df.loc[timing_df["component"] == "total_e2e_ms", "mean_ms"].iloc[0])
+                print(f"  [EFFICIENCY] Mean End-to-End Latency: {e2e_ms:.2f} ms/img ({1000.0 / max(e2e_ms, 1e-6):.1f} FPS)")
+            print(f"  [{exp_id} SAFETY] Stats saved to: {safety_csv}")
             print(safety_df.to_string(index=False))
-            e2e_ms = float(timing_df.loc[timing_df["component"] == "total_e2e_ms", "mean_ms"].iloc[0])
-            print(f"  [EFFICIENCY] Mean End-to-End Latency: {e2e_ms:.2f} ms/img ({1000.0 / max(e2e_ms, 1e-6):.1f} FPS)")
 
         ablation_rows.append({
             "seed": step3_cfg.random_seed,
@@ -438,6 +464,8 @@ def main():
     np.savez(
         npz_path,
         y_true=y_true_ref,
+        image_ids=np.array(test_df["image_id"].astype(str).tolist()),
+        patient_ids=np.array(test_df["patient_id"].astype(str).tolist()),
         **{f"pred_{k}": v for k, v in exp_preds.items()},
         **{f"prob_{k}": v for k, v in exp_probs.items()},
     )
@@ -453,7 +481,7 @@ def main():
     tests_df.to_csv(tests_csv, index=False)
 
     print("\n" + "=" * 80)
-    print(f"STAGE 3 ABLATION STUDY RESULTS (E1 - E6) | {tag}")
+    print(f"STAGE 3 ABLATION STUDY RESULTS (E1 - E7) | {tag}")
     print("=" * 80)
     print(results_df.drop(columns=["checkpoint_used"]).to_string(index=False))
     print("\n[STATISTICAL SIGNIFICANCE TESTS]")
