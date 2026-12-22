@@ -95,3 +95,7 @@ unUsedData/TCGA-BRCA/
 unUsedData/CBIS-DDSM/
 TCGA-BRCA/
 CBIS-DDSM/
+
+# Local analytics and documentation folders
+BUSI/
+docs/
