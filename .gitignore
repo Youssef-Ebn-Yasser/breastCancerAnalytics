@@ -76,6 +76,7 @@ kaggle_output/
 
 # Downloaded Kaggle result archives & folders
 results/
+resultsV3/
 results/bus_uc_all_results*/
 results/busi_all_results*/
 results/bus_bra_all_results*/

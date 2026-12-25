@@ -72,7 +72,9 @@ All experiments use **three public breast ultrasound cohorts** (`3,466` scans to
 
 ---
 
-## Verified `v3` Results Summary (`E1`–`E6`, `seed = 42`, Zero Leakage)
+## Verified Results Summary (`E1`–`E6`, `seed = 42`, Zero Leakage)
+
+### In-Domain Ablation Across 3 Public Ultrasound Cohorts
 
 | Cohort (Backbone) | `E1` (Original) | `E2` (Fixed CLAHE) | `E3` (Agent Test) | `E5` (Agent Full) | `E6` (Safety Agent) | Key Finding |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -84,7 +86,20 @@ All experiments use **three public breast ultrasound cohorts** (`3,466` scans to
 
 **Safety Gate (`E6`, `PSNR ≥ 19.0 dB`) & Efficiency:**
 - Selective acceptance rate: **`49.2%`–`59.2%`** (`BUSI`: `54.95%`, `BUS_UC`: `49.17%`, `BUS-BRA`: `59.22%`) with Lesion ROI SSIM **`0.928`–`0.955`**.
-- End-to-end GPU latency: **`38.7`–`116.0 ms/img`** (`8.6`–`25.9 FPS`).
+- End-to-end GPU latency: **`37.6`–`99.4 ms/img`** (`10.1`–`26.6 FPS`).
+
+### Cross-Dataset External Validation (Zero-Shot Transfer Across 3 Cohorts)
+
+Evaluated without retraining across **3,980** unseen external scans (`BUSI` evaluated on its 647 `benign` + `malignant` lesion scans for 2-class compatibility):
+
+| Source → Target (`n`) | `E1` (Original) | `E3` (Agent) | `E6` (Safety Agent) | `E6` vs `E1` |
+| :--- | :---: | :---: | :---: | :--- |
+| **BUS-BRA → BUSI (B/M)** (`647`) | 77.74% / 0.7061 / 0.8809 | **79.91%** / 0.7186 / 0.8756 | **79.44% / 0.7188 / 0.8843** | `+1.70%` Acc, `+0.0127` F1, `+0.0034` AUC |
+| **BUS-BRA → BUS_UC** (`811`) | 68.93% / 0.7212 / 0.7564 | 68.31% / 0.7056 / 0.7514 | **69.54% / 0.7265 / 0.7618** | `+0.62%` Acc, `+0.0052` F1, `+0.0054` AUC |
+| **BUS_UC → BUSI (B/M)** (`647`) | 59.66% / 0.5714 / **0.7436** | **62.91% / 0.5848** / 0.7281 | **61.36% / 0.5763** / 0.7287 | `+1.70%` Acc, `+0.0048` F1 |
+| **BUS_UC → BUS-BRA** (`1,875`) | 53.81% / 0.5442 / **0.6986** | **56.64% / 0.5560** / 0.6950 | **55.36% / 0.5488** / 0.6911 | `+1.55%` Acc, `+0.0046` F1 |
+
+*(Format: `Accuracy / F1-score / ROC-AUC` — **`E6`** improves Accuracy and F1 over `E1` in **4/4** external transfers.)*
 
 ---
 
@@ -129,7 +144,7 @@ breastCancerAnalytics/
 ## Quickstart
 
 ```bash
-git clone -b v3 https://github.com/Youssef-Ebn-Yasser/breastCancerAnalytics.git
+git clone https://github.com/Youssef-Ebn-Yasser/breastCancerAnalytics.git
 cd breastCancerAnalytics
 
 pip install torch torchvision timm numpy pandas opencv-python scikit-learn scipy matplotlib joblib pillow
