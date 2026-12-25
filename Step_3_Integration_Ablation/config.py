@@ -16,7 +16,7 @@ else:
     STEP3_DIR = PROJECT_ROOT / "Step_3_Integration_Ablation"
 
 
-# Seven Ablation Study Experiments: E1 - E5 (original) + E6 & E7 (Quality-Guided Safety Agent)
+# Six Ablation Study Experiments: E1 - E5 (core) + E6 (Proposed Quality-Guided Safety Agent)
 ABLATION_EXPERIMENTS: Dict[str, Dict[str, str]] = {
     "E1": {
         "name": "E1_Original_Train_Original_Test",
@@ -52,20 +52,8 @@ ABLATION_EXPERIMENTS: Dict[str, Dict[str, str]] = {
         "name": "E6_Original_Train_Safety_Agent_Test",
         "train_mode": "original",
         "test_mode": "agent_safe",
-        "description": "Safety-Verified Agent (Mask-Free): Original Training -> Safety-Verified Agent at Testing",
+        "description": "Proposed Safety-Verified Agent (Mask-Free): Original Training -> Safety-Verified Agent Enhancement at Testing",
     },
-    "E7": {
-        "name": "E7_Agent_Train_Safety_Agent_Test",
-        "train_mode": "agent",
-        "test_mode": "agent_safe",
-        "description": "Matched-Domain Safety Agent (Mask-Free): Agent Training -> Safety-Verified Agent at Testing",
-    },
-}
-
-# Optional stronger fixed-filter baselines (activated via --extra-baselines)
-EXTRA_FIXED_BASELINES: Dict[str, str] = {
-    "E2_A1": "A1",  # Bilateral Filter baseline
-    "E2_A5": "A5",  # SRAD Filter baseline
 }
 
 

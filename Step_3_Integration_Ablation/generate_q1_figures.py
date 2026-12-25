@@ -237,7 +237,7 @@ def generate_qualitative_grid(
     if n == 1:
         axes = np.expand_dims(axes, axis=0)
 
-    col_titles = ["Original (+ Lesion Contour)", "Agent-Enhanced (Mask-Free)", "Safety-Verified (E6 / E7)"]
+    col_titles = ["Original (+ Lesion Contour)", "Agent-Enhanced (Mask-Free)", "Safety-Verified (E6)"]
     for j, t in enumerate(col_titles):
         axes[0, j].set_title(t, fontsize=11, fontweight="bold", pad=10)
 
@@ -376,7 +376,7 @@ def parse_args():
     parser.add_argument("--agent-model", type=str, required=True, help="Path to decision_tree_agent.joblib")
     parser.add_argument("--model", type=str, required=True, help="Backbone name (efficientnetv2/convnext/swin_transformer)")
     parser.add_argument("--orig-ckpt", type=str, required=True, help="Path to Stage 1 / E1 original checkpoint (.pt)")
-    parser.add_argument("--enh-ckpt", type=str, default=None, help="Optional path to E5/E7 agent-trained checkpoint (.pt)")
+    parser.add_argument("--enh-ckpt", type=str, default=None, help="Optional path to E5 agent-trained checkpoint (.pt)")
     parser.add_argument("--output-dir", type=str, required=True, help="Directory to save 300-DPI PNG figures")
     parser.add_argument("--max-qualitative", type=int, default=6, help="Rows in qualitative enhancement grid")
     parser.add_argument("--max-gradcam", type=int, default=4, help="Rows in Grad-CAM grid")
