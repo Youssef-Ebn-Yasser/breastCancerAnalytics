@@ -374,7 +374,7 @@ def main():
     print(f"\n[STAGE 2.5] Saved independent evaluation summary to: {cfg.eval_summary_csv}")
     print(summary_df.to_string(index=False))
 
-    # Optional PSNR safety-threshold sweep (ablation table for Q1 reviewers)
+    # Optional PSNR safety-threshold sweep
     if not args.no_psnr_sweep:
         sweep_df = run_safety_psnr_sweep(eval_df, agent, cfg)
         sweep_df.to_csv(cfg.safety_sweep_csv, index=False)

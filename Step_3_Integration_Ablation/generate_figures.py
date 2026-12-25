@@ -1,5 +1,5 @@
 """
-Publication-Grade Q1 Qualitative & Explainability (Grad-CAM) Figure Generator.
+Qualitative & Explainability (Grad-CAM) Figure Generator.
 
 Generates two 300-DPI figures from held-out test images (zero masks used during inference;
 lesion contours are overlaid ONLY offline as a visual clinical reference):
@@ -285,7 +285,7 @@ def generate_qualitative_grid(
     os.makedirs(save_path.parent, exist_ok=True)
     plt.savefig(save_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
-    print(f"[Q1 FIGURES] Saved qualitative grid: {save_path}")
+    print(f"[FIGURES] Saved qualitative grid: {save_path}")
 
 
 def generate_gradcam_grid(
@@ -367,11 +367,11 @@ def generate_gradcam_grid(
     os.makedirs(save_path.parent, exist_ok=True)
     plt.savefig(save_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
-    print(f"[Q1 FIGURES] Saved Grad-CAM grid: {save_path}")
+    print(f"[FIGURES] Saved Grad-CAM grid: {save_path}")
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Generate Q1 Qualitative & Grad-CAM Figures")
+    parser = argparse.ArgumentParser(description="Generate Qualitative & Grad-CAM Figures")
     parser.add_argument("--splits-csv", type=str, required=True, help="Path to busi_splits.csv")
     parser.add_argument("--agent-model", type=str, required=True, help="Path to decision_tree_agent.joblib")
     parser.add_argument("--model", type=str, required=True, help="Backbone name (efficientnetv2/convnext/swin_transformer)")

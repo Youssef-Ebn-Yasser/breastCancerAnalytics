@@ -67,7 +67,7 @@ All experiments use **three public breast ultrasound cohorts** (`3,466` scans to
   - `E5`: Agent Train → Agent Test *(full integrated pipeline)*
   - `E6`: Original Train → Safety-Verified Agent Test *(proposed method)*
 - Computes **2,000-resample stratified 95% bootstrap CIs**, **McNemar's test** (exact + continuity-corrected), **DeLong's test**, and **paired bootstrap AUC tests**.
-- Generates **300-DPI qualitative enhancement grids** and **multi-backbone Grad-CAM heatmaps** (`generate_q1_figures.py`).
+- Generates **300-DPI qualitative enhancement grids** and **multi-backbone Grad-CAM heatmaps** (`generate_figures.py`).
 - Includes **`cross_dataset_eval.py`** for external validation across compatible 2-class cohorts (`BUS_UC ↔ BUS-BRA`).
 
 ---
@@ -120,7 +120,7 @@ breastCancerAnalytics/
     ├── integrated_framework.py         # End-to-end mask-free Agent + Classifier wrapper
     ├── ablation_study.py               # Controlled E1–E6 runner with Stage 1 ckpt reuse
     ├── statistical_analysis.py         # Bootstrap CIs, McNemar, DeLong & paired AUC tests
-    ├── generate_q1_figures.py          # 300-DPI qualitative enhancement & Grad-CAM XAI grids
+    ├── generate_figures.py             # 300-DPI qualitative enhancement & Grad-CAM XAI grids
     └── cross_dataset_eval.py           # External cross-dataset generalization evaluator
 ```
 
@@ -150,13 +150,13 @@ python Step_2_Adaptive_Enhancement_Agent/evaluate_agent.py --seed 42
 python Step_3_Integration_Ablation/ablation_study.py --seed 42
 
 # Optional: Generate 300-DPI Qualitative Enhancement & Grad-CAM XAI Figures
-python Step_3_Integration_Ablation/generate_q1_figures.py \
+python Step_3_Integration_Ablation/generate_figures.py \
   --splits-csv Step_1_DL_Benchmarking/output/busi_splits.csv \
   --agent-model Step_2_Adaptive_Enhancement_Agent/output/decision_tree_agent.joblib \
   --model convnext \
   --orig-ckpt Step_1_DL_Benchmarking/output/checkpoints/convnext_best.pt \
   --enh-ckpt Step_3_Integration_Ablation/output/checkpoints/convnext_trained_on_agent.pt \
-  --output-dir Step_3_Integration_Ablation/output/q1_figures
+  --output-dir Step_3_Integration_Ablation/output/figures
 ```
 
 ### Cross-Dataset External Validation
