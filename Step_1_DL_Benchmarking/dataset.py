@@ -275,84 +275,6 @@ def create_stratified_splits(
     return full_df
 
 
-def create_kfold_patient_splits(
-    df: pd.DataFrame,
-    n_folds: int = 5,
-    random_seed: int = 42,
-    save_dir: Optional[Path] = None,
-) -> dict:
-    """
-    Create leak-free PATIENT-LEVEL stratified K-fold splits (e.g., 5-fold CV).
-    Every unique `patient_id` is assigned to exactly one outer fold (0..n_folds-1)
-    while balancing class image counts per fold.
-
-    For fold `k`:
-      - test  = fold k
-      - val   = fold (k + 1) % n_folds
-      - train = remaining (n_folds - 2) folds
-
-    Every image in the dataset is evaluated in `test` EXACTLY once across the K folds.
-    Returns a dict mapping fold_idx -> DataFrame (with `fold` and `split` columns).
-    """
-    if n_folds < 3:
-        raise ValueError("n_folds must be >= 3 so train, val, and test are all non-empty.")
-
-    work_df = df.copy()
-    if "patient_id" not in work_df.columns:
-        work_df["patient_id"] = work_df["image_id"].astype(str).apply(extract_patient_id)
-    work_df["patient_id"] = work_df["patient_id"].astype(str)
-    work_df["image_id"] = work_df["image_id"].astype(str)
-
-    rng = np.random.default_rng(random_seed)
-    patient_to_fold = {}
-
-    for cls_label in sorted(work_df["label"].unique()):
-        cls_df = work_df[work_df["label"] == cls_label]
-        grp_counts = cls_df.groupby("patient_id").size().reset_index(name="n")
-        perm = rng.permutation(len(grp_counts))
-        grp_counts = grp_counts.iloc[perm].sort_values(by="n", ascending=False, kind="mergesort")
-
-        fold_counts = np.zeros(n_folds, dtype=np.int64)
-        for _, row in grp_counts.iterrows():
-            pid = str(row["patient_id"])
-            n_img = int(row["n"])
-            # Tie-break deterministically by smallest current count then rng index
-            target_fold = int(np.argmin(fold_counts))
-            patient_to_fold[pid] = target_fold
-            fold_counts[target_fold] += n_img
-
-    work_df["fold"] = work_df["patient_id"].map(patient_to_fold).astype(int)
-
-    # Verify zero patient overlap across all outer folds
-    n_leaked_outer = int((work_df.groupby("patient_id")["fold"].nunique() > 1).sum())
-    if n_leaked_outer > 0:
-        raise RuntimeError(f"K-FOLD DATA LEAKAGE DETECTED! {n_leaked_outer} patients span multiple folds.")
-
-    folds_dict = {}
-    for k in range(n_folds):
-        val_k = (k + 1) % n_folds
-        fdf = work_df.copy()
-        fdf["split"] = np.where(
-            fdf["fold"] == k, "test",
-            np.where(fdf["fold"] == val_k, "val", "train")
-        )
-        split_order = {"train": 0, "val": 1, "test": 2}
-        fdf = fdf.sort_values(by=["split"], key=lambda s: s.map(split_order)).reset_index(drop=True)
-        audit = verify_no_patient_leakage(fdf, raise_on_leak=True)
-        if save_dir is not None:
-            os.makedirs(save_dir, exist_ok=True)
-            fdf.to_csv(Path(save_dir) / f"splits_fold_{k}.csv", index=False)
-            with open(Path(save_dir) / f"split_audit_fold_{k}.json", "w", encoding="utf-8") as f:
-                json.dump(audit, f, indent=2)
-        folds_dict[k] = fdf
-
-    print(
-        f"[KFOLD AUDIT] Leak-free=True | Folds={n_folds} | Images={len(work_df)} "
-        f"| Unique patients={work_df['patient_id'].nunique()} | Leaked groups=0"
-    )
-    return folds_dict
-
-
 def build_transforms(cfg: Step1Config, is_train: bool = True) -> transforms.Compose:
     """Standard ImageNet-normalized transforms for 224x224 ultrasound classification."""
     if is_train:
@@ -382,14 +304,10 @@ class BUSIClassificationDataset(Dataset):
         df: pd.DataFrame,
         transform: Optional[Callable] = None,
         image_preprocessor: Optional[Callable[[np.ndarray, Optional[np.ndarray]], np.ndarray]] = None,
-        return_domain: bool = False,
-        default_domain: int = 0,
     ):
         self.df = df.reset_index(drop=True)
         self.transform = transform
         self.image_preprocessor = image_preprocessor
-        self.return_domain = return_domain
-        self.default_domain = int(default_domain)
 
     def __len__(self) -> int:
         return len(self.df)
@@ -405,13 +323,8 @@ class BUSIClassificationDataset(Dataset):
         if isinstance(mask_path, str) and mask_path and os.path.exists(mask_path):
             mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
 
-        domain_id = self.default_domain
         if self.image_preprocessor is not None:
-            proc_out = self.image_preprocessor(img_gray, mask)
-            if isinstance(proc_out, tuple):
-                img_gray, domain_id = proc_out[0], int(proc_out[1])
-            else:
-                img_gray = proc_out
+            img_gray = self.image_preprocessor(img_gray, mask)
 
         # Replicate grayscale to 3-channel RGB for pretrained ImageNet backbones
         img_rgb = cv2.cvtColor(img_gray, cv2.COLOR_GRAY2RGB)
@@ -423,8 +336,6 @@ class BUSIClassificationDataset(Dataset):
             tensor_img = transforms.ToTensor()(pil_img)
 
         label = int(row["label"])
-        if self.return_domain:
-            return tensor_img, label, domain_id
         return tensor_img, label
 
 
@@ -442,7 +353,6 @@ def create_dataloaders(
     cfg: Step1Config,
     train_preprocessor: Optional[Callable] = None,
     eval_preprocessor: Optional[Callable] = None,
-    return_domain: bool = False,
 ) -> Tuple[DataLoader, DataLoader, DataLoader]:
     """Build train, validation, and test PyTorch DataLoaders."""
     train_df = splits_df[splits_df["split"] == "train"]
@@ -453,19 +363,16 @@ def create_dataloaders(
         train_df,
         transform=build_transforms(cfg, is_train=True),
         image_preprocessor=train_preprocessor,
-        return_domain=return_domain,
     )
     val_ds = BUSIClassificationDataset(
         val_df,
         transform=build_transforms(cfg, is_train=False),
         image_preprocessor=eval_preprocessor,
-        return_domain=return_domain,
     )
     test_ds = BUSIClassificationDataset(
         test_df,
         transform=build_transforms(cfg, is_train=False),
         image_preprocessor=eval_preprocessor,
-        return_domain=return_domain,
     )
 
     train_loader = DataLoader(

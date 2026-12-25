@@ -109,7 +109,7 @@ class Step2Config:
     # Masks are used ONLY offline for evaluation (Lesion CNR & clinical preservation).
     use_mask_for_agent_features: bool = False
 
-    # --- 2.6 Quality-Guided Safety Verification Constraints (Proposed E6 / E7 Module) ---
+    # --- 2.6 Quality-Guided Safety Verification Constraints (Proposed E6 Module) ---
     # Strictly mask-free post-enhancement verification; if ANY constraint fails, restore original (A0).
     # v3 tuned defaults avoid over-rolling back helpful contrast enhancements (CLAHE mean PSNR ~21.2-21.8 dB).
     safety_ssim_min: float = 0.78               # Minimum structural similarity vs. original
