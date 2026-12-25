@@ -53,10 +53,10 @@ class Step2Config:
 
     random_seed: int = 42
 
-    # --- 2.1 IQA Feature Normalization Bounds ---
+    # --- 2.1 IQA Feature Normalization Bounds (v3 recalibrated for ultrasound distribution) ---
     # Used to map raw physical IQA metrics into [0, 1] defect indicators
     speckle_max_ref: float = 0.80           # Speckle Index Cs >= 0.80 -> max speckle severity (1.0)
-    local_contrast_max_ref: float = 0.30    # Local RMS contrast >= 0.30 -> zero contrast deficit
+    local_contrast_max_ref: float = 0.12    # Typical US local RMS ~0.06 -> deficit ~0.50 (v3; prevents A2 dominance)
     cnr_max_ref: float = 3.00               # Mask CNR >= 3.0 -> zero contrast deficit
     laplacian_log_max_ref: float = 9.0      # log1p(Laplacian Var) >= 9.0 -> zero blur deficit
     dynamic_range_span_ref: float = 220.0   # (P99 - P1) >= 220 -> full dynamic range
@@ -102,6 +102,31 @@ class Step2Config:
 
     # Minimum net improvement required over A0 (No Enhancement) to justify processing
     no_enhancement_margin: float = 0.025
+
+    # --- 2.1 Mask-Free Guarantee (Online Inference & Decision Tree Features) ---
+    # False => Decision Tree features (speckle, contrast_deficit, blur, dynamic_range_deficit)
+    # are computed STRICTLY without lesion masks so deployed inference is 100% mask-free.
+    # Masks are used ONLY offline for evaluation (Lesion CNR & clinical preservation).
+    use_mask_for_agent_features: bool = False
+
+    # --- 2.6 Quality-Guided Safety Verification Constraints (Proposed E6 Module) ---
+    # Strictly mask-free post-enhancement verification; if ANY constraint fails, restore original (A0).
+    # v3 tuned defaults avoid over-rolling back helpful contrast enhancements (CLAHE mean PSNR ~21.2-21.8 dB).
+    safety_ssim_min: float = 0.78               # Minimum structural similarity vs. original
+    safety_psnr_min: float = 19.0               # Minimum PSNR (dB) vs. original (swept over 18/19/20/22 dB)
+    safety_min_quality_gain: float = 0.0        # Non-negative composite no-ref quality gain required
+    safety_max_speckle_increase: float = 0.10   # Max allowed increase in normalized speckle severity
+    safety_max_blur_increase: float = 0.05      # Max allowed increase in normalized blur severity
+    safety_max_brightness_shift: float = 0.12   # Max allowed |mean_after - mean_before| / 255.0
+    safety_psnr_sweep_values: Tuple[float, ...] = (18.0, 19.0, 20.0, 22.0)
+
+    # Output files for v2 / v3 analyses
+    action_distribution_csv: Path = STEP2_DIR / "output" / "action_distribution_summary.csv"
+    methodology_json: Path = STEP2_DIR / "output" / "stage2_methodology_summary.json"
+    clinical_preservation_csv: Path = STEP2_DIR / "output" / "clinical_preservation_comparison.csv"
+    safety_summary_csv: Path = STEP2_DIR / "output" / "safety_verification_summary.csv"
+    safety_sweep_csv: Path = STEP2_DIR / "output" / "safety_psnr_sweep.csv"
+    agent_timing_csv: Path = STEP2_DIR / "output" / "agent_inference_timing.csv"
 
     # --- 2.4 Decision Tree Agent Hyperparameters ---
     dt_criterion: str = "gini"

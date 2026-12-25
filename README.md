@@ -1,350 +1,191 @@
-# Breast Cancer Analytics: Multi-Modal Image Quality Assessment (IQA) & Exploratory Analytics Framework
+# Breast Cancer Ultrasound Analytics: Quality-Aware Adaptive Enhancement & Classification
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Modality](https://img.shields.io/badge/Modality-Histopathology%20%7C%20Mammography%20%7C%20Ultrasound-purple.svg)]()
-[![Platform](https://img.shields.io/badge/Platform-Kaggle%20%7C%20Local-orange.svg)]()
-[![License](https://img.shields.io/badge/License-MIT-green.svg)]()
+[![PyTorch](https://img.shields.io/badge/PyTorch-Deep%20Learning-ee4c2c.svg)](https://pytorch.org/)
+[![Modality](https://img.shields.io/badge/Modality-Breast%20Ultrasound-purple.svg)]()
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A comprehensive multi-modal analytics and Image Quality Assessment (IQA) framework for breast cancer computer-aided diagnosis (CAD). This repository provides reproducible analysis pipelines, mathematical quality indicators, and diagnostic profiles across three premier breast cancer datasets representing three distinct clinical imaging modalities:
-1. **Histopathology:** [TCGA-BRCA](TCGA-BRCA/README.md) (The Cancer Genome Atlas - Breast Invasive Carcinoma)
-2. **Mammography:** [CBIS-DDSM](CBIS-DDSM/README.md) (Curated Breast Imaging Subset of DDSM)
-3. **Ultrasound:** [BUSI](BUSI/README.md) (Breast Ultrasound Images Dataset)
+A reproducible, patient-leak-free, **100% mask-free** three-stage pipeline for **quality-aware adaptive breast ultrasound image enhancement and classification** across three public clinical datasets (`BUSI`, `BUS_UC`, and `BUS-BRA`).
 
----
-
-## 🖼️ Landscape of Breast Cancer Research Datasets
-
-Below is an overview of the global benchmark datasets utilized in breast cancer artificial intelligence research across histopathology, mammography, ultrasound, MRI, and genomics:
-
-![Overview of Breast Cancer Research Datasets](breastCance-DataSets.png)
-
-### Summary Table of Research Datasets & Modalities
-
-| Dataset | Modality | Scale | Main Research Task | Clinical Focus |
-| :--- | :--- | :--- | :--- | :--- |
-| **TCGA-BRCA** | Histopathology + Genomic | 1,098 cases | **Subtypes, prognosis** | Molecular profiling & patient survival prediction |
-| **CPTAC-BRCA** | Histopathology + Proteomic | Smaller independent cohort | **External validation** | Multi-omic validation & cross-cohort generalization |
-| **BreaKHis** | Histopathology | 7,909 images / 82 patients | **Classification** | Benign vs. malignant classification across 4 optical magnifications |
-| **BACH** | Histopathology | 400 microscopy images + WSI | **Four-class classification** | Normal, Benign, In Situ Carcinoma, Invasive Carcinoma |
-| **CBIS-DDSM** | Mammography | 1,566 patients | **Detection, classification** | Mass & calcification localization and benign/malignant triage |
-| **VinDr-Mammo** | Mammography | 5,000 exams / 20,000 images | **Detection, BI-RADS** | Full-field digital mammogram bounding box detection and BI-RADS grading |
-| **EMBED** | Mammography | 110,000 patients / 3.4M images | **Large-scale screening** | Multi-vendor diversity, screening outcomes, and longitudinal risk |
-| **INbreast** | Mammography | 115 patients / 410 images | **Detection, segmentation** | Precise contour delineation of masses and microcalcification clusters |
-| **BUSI** | Ultrasound | 600 patients / 780 images | **Classification, segmentation** | Triple-class diagnosis (normal/benign/malignant) and tumor mask extraction |
-| **Duke Breast MRI** | Dynamic Contrast MRI | 922 patients | **Radiogenomics, prognosis** | Volumetric enhancement kinetics, recurrence risk, and genomic correlates |
-| **METABRIC** | Genomic + Clinical | ~2,000 patients | **Molecular subtypes, survival** | Long-term disease-specific survival and genomic driver mutations |
+Instead of applying a single blind filter (such as global CLAHE) to every scan, an interpretable **Decision Tree agent** inspects four no-reference image quality indicators (`speckle`, `contrast_deficit`, `blur`, `dynamic_range_deficit`) and selects the most suitable enhancement action (`A0`–`A5`). A **Quality-Guided Safety Verification** gate (`E6`) checks structural and noise preservation after enhancement (`SSIM ≥ 0.78`, `PSNR ≥ 19.0 dB`, `ΔQ ≥ 0`, `Δspeckle ≤ 0.10`) and automatically rolls back unsafe enhancements to the original scan (`A0`).
 
 ---
 
-## 🔬 In-Depth Analysis of Main Research Tasks with Clinical Examples
-
-In breast cancer artificial intelligence, the **Main Research Task** dictates the mathematical objective function, model architecture, clinical utility, and error tolerance of the vision system. Below is an exhaustive breakdown of each primary research task, illustrated with real-world clinical examples and workflow diagrams.
+## Architecture Overview
 
 ```mermaid
-graph LR
-    subgraph Research_Tasks["Core Breast Cancer Research Tasks"]
-        T1["1. Subtypes & Prognosis<br>(TCGA-BRCA, METABRIC)"]
-        T2["2. Detection & BI-RADS<br>(CBIS-DDSM, VinDr-Mammo)"]
-        T3["3. Classification & Segmentation<br>(BUSI, INbreast)"]
-        T4["4. External Validation<br>(CPTAC-BRCA)"]
-    end
-
-    subgraph Clinical_Impact["Translational Clinical Impact"]
-        C1["Personalized Systemic Therapy<br>(Chemo vs Endocrine vs Immunotherapy)"]
-        C2["Screening Triage & Biopsy Recommendation<br>(Early Recall vs Routine Rescreening)"]
-        C3["Surgical Planning & Margin Assessment<br>(Lumpectomy vs Mastectomy)"]
-        C4["Generalizability Across Hospitals & Scanners<br>(Safe Real-World Deployment)"]
-    end
-
-    T1 --> C1
-    T2 --> C2
-    T3 --> C3
-    T4 --> C4
+flowchart TD
+    D["Breast Ultrasound Cohorts<br>BUSI · BUS_UC · BUS-BRA<br>(70/15/15 Patient-Level Split)"] --> S1["Stage 1: DL Benchmarking<br>EfficientNetV2 · ConvNeXt · Swin-T<br>Select Best Classifier by AUC"]
+    D --> S2["Stage 2: Adaptive Enhancement Agent<br>4 Mask-Free IQA Features → Evaluate A0–A5<br>Train Interpretable Decision Tree (train+val)<br>Safety PSNR Sweep (18–22 dB)"]
+    S1 --> S3["Stage 3: Integration & Ablation (E1–E6)<br>Exact Stage 1 Checkpoint Reuse<br>Quality-Guided Safety Verification Gate (E6)"]
+    S2 --> S3
+    S3 --> EV["Evaluation & XAI Suite<br>95% Bootstrap CIs · McNemar & DeLong Tests<br>Latency (FPS) · 300-DPI Grad-CAM · External Validation"]
 ```
 
 ---
 
-### Task 1: Subtypes & Prognosis (e.g., TCGA-BRCA, METABRIC, Duke MRI)
+## Ultrasound Datasets
 
-#### What This Task Does
-- **Molecular & Morphological Subtyping:** Classifies breast tumors into distinct biological categories defined by hormone receptor status and gene expression profiles:
-  - **Luminal A ($ER^+/PR^+/\text{HER2}^-$, low Ki-67):** Slower growing, favorable prognosis, highly responsive to hormone therapy.
-  - **Luminal B ($ER^+/\text{HER2}^{+/-}$, high Ki-67):** Faster proliferation, moderate prognosis.
-  - **HER2-Enriched ($ER^-/PR^-/\text{HER2}^+$):** Aggressive, responds to targeted anti-HER2 therapies (e.g., Trastuzumab).
-  - **Basal-Like / Triple-Negative ($ER^-/PR^-/\text{HER2}^-$):** Highly aggressive, early visceral recurrence, requires systemic cytotoxic chemotherapy and immunotherapy.
-- **Prognosis & Survival Modeling:** Predicts clinical endpoints such as Overall Survival (OS), Progression-Free Survival (PFS), and 5-to-10 year Distant Recurrence Risk directly from high-resolution histological patterns and genomic signatures.
+All experiments use **three public breast ultrasound cohorts** (`3,466` scans total) with strict **patient-level stratified splitting** (`70%` train / `15%` val / `15%` test, `seed = 42`) verified to have **zero leaked patient groups**:
 
-```mermaid
-graph TD
-    A["Whole Slide Histology (WSI)"] --> B["Automated Tissue Tiling & IQA Filter"]
-    B --> C["Deep Feature Extractor (Vision Transformer / ResNet)"]
-    C --> D["Multi-Instance Learning (MIL) Aggregation"]
-    D --> E1["Predict Molecular Subtype:<br>Luminal A vs B vs HER2+ vs Basal-like"]
-    D --> E2["Predict Prognostic Hazard Score:<br>Low vs Intermediate vs High Recurrence Risk"]
-    E1 --> F["Tailor Targeted Therapy Protocol"]
-    E2 --> F
-```
+| Dataset | Scans | Unique Patients | Classes | Kaggle Source |
+| :--- | ---: | ---: | :--- | :--- |
+| **BUSI** | 780 | 780 | 3 (`normal`: 133, `benign`: 437, `malignant`: 210) | `aryashah2k/breast-ultrasound-images-dataset` |
+| **BUS_UC** | 811 | 811 | 2 (`benign`: 358, `malignant`: 453) | `orvile/bus-uc-breast-ultrasound` |
+| **BUS-BRA** | 1,875 | 1,064 | 2 (`benign`: 1,268, `malignant`: 607) | `orvile/bus-bra-a-breast-ultrasound-dataset` |
 
-#### Concrete Clinical Example
-> **Clinical Case:** A 54-year-old postmenopausal patient undergoes a core biopsy revealing an invasive ductal carcinoma.
->
-> 1. **Input:** The digital H&E histology slide is digitized at $40\times$ magnification.
-> 2. **AI Analysis:** The subtyping model extracts patches across the invasive front, detecting severe nuclear pleomorphism, high mitotic figure density ($> 20\text{ per } 10\text{ HPF}$), absence of ductal lumina, and dense tumor-infiltrating lymphocytes (TILs).
-> 3. **Task Output:** The model predicts the **Basal-Like / Triple-Negative Breast Cancer (TNBC)** subtype with $96.2\%$ confidence and outputs a high 5-year recurrence hazard ratio ($HR = 2.85$).
-> 4. **Clinical Action:** The oncologist bypasses endocrine therapy (ineffective in $ER^-$ tumors) and initiates neoadjuvant Anthracycline/Taxane chemotherapy paired with Pembrolizumab (anti-PD-1) immunotherapy prior to surgical resection.
+> **Mask-Free Online Guarantee:** Lesion masks are **never** used as input to the Decision Tree, reward formula, safety gate, or classifiers. They are used **strictly offline** during evaluation to compute Contrast-to-Noise Ratio (CNR) and lesion ROI preservation metrics.
 
 ---
 
-### Task 2: Detection & BI-RADS Classification (e.g., CBIS-DDSM, VinDr-Mammo, EMBED)
+## Pipeline Stages
 
-#### What This Task Does
-- **Lesion Detection:** Localizes suspicious soft-tissue masses, architectural distortions, and microcalcification clusters within the large anatomical field of a screening mammogram ($3,000 \times 4,000\text{ pixels}$) by generating precise bounding boxes $(x, y, w, h)$.
-- **BI-RADS Classification:** Maps findings to the standardized American College of Radiology (ACR) Breast Imaging-Reporting and Data System:
-  - **BI-RADS 1:** Negative (0% malignancy probability).
-  - **BI-RADS 2:** Benign finding (0% malignancy, e.g., vascular calcification, simple cyst).
-  - **BI-RADS 3:** Probably benign ($< 2\%$ risk, 6-month short-interval follow-up).
-  - **BI-RADS 4 (4A, 4B, 4C):** Suspicious abnormality ($2\% - 95\%$ risk, tissue biopsy recommended).
-  - **BI-RADS 5:** Highly suggestive of malignancy ($> 95\%$ risk, urgent intervention).
+### Stage 1 — Deep Learning Benchmarking (`Step_1_DL_Benchmarking/`)
+- Benchmarks **EfficientNetV2**, **ConvNeXt**, and **Swin Transformer** on original scans resized to `224 × 224` (grayscale replicated to 3 channels).
+- Enforces **patient-level group stratification** (`extract_patient_id()` groups multi-view `BUS-BRA` scans such as `bus_0551-l/-r/-s` under `bus_0551`) and writes `split_leakage_audit.json`.
+- Saves per-model random seeds inside `.pt` checkpoints so Stage 3 `E1` matches Stage 1 identically.
 
-```mermaid
-graph TD
-    A["Raw Screening Mammogram (CC / MLO)"] --> B["Quality Assessment & Dynamic Range Windowing"]
-    B --> C["Feature Pyramid Network (FPN) Object Detector"]
-    C --> D["Region Proposal: Bounding Box Localization"]
-    D --> E1["Abnormality Categorization:<br>Circumscribed Mass vs Spiculated Mass vs Microcalcification"]
-    D --> E2["BI-RADS Risk Categorization:<br>BI-RADS 2 vs 3 vs 4 vs 5"]
-    E2 --> F["Generate Triage Recommendation:<br>Routine Rescreen vs 6-Month Follow-Up vs Core Biopsy"]
-```
+### Stage 2 — Adaptive Enhancement Agent (`Step_2_Adaptive_Enhancement_Agent/`)
+- **4 Mask-Free IQA Features:** `speckle`, `contrast_deficit` (`local_contrast_max_ref = 0.12`), `blur`, and `dynamic_range_deficit`.
+- **6 Candidate Actions (`A0`–`A5`):**
+  - `A0`: No Enhancement (preserve original)
+  - `A1`: Bilateral Filter (speckle reduction)
+  - `A2`: CLAHE (local contrast enhancement)
+  - `A3`: Adaptive Gamma Correction (dynamic range / luminance)
+  - `A4`: Unsharp Masking (edge & blur sharpening)
+  - `A5`: SRAD Filter (speckle-reducing anisotropic diffusion)
+- Trains an interpretable **Decision Tree** on `train + val` splits and evaluates independently on held-out `test` images.
+- Implements **Quality-Guided Safety Verification (`E6`)** (`safety_ssim_min = 0.78`, `safety_psnr_min = 19.0 dB`, `safety_max_speckle_increase = 0.10`, `safety_min_quality_gain = 0.0`) with automatic rollback to `A0` and exports **`safety_psnr_sweep.csv`** across `18 / 19 / 20 / 22 dB`.
+- Exports clinical preservation metrics, safety rollback breakdowns, action distributions, and per-step latency (`iqa_ms`, `tree_ms`, `enhance_ms`, `safety_ms`).
 
-#### Concrete Clinical Example
-> **Clinical Case:** A 49-year-old asymptomatic female attends routine biennial screening mammography.
->
-> 1. **Input:** Standard two-view mammogram: Right Craniocaudal (R-CC) and Right Mediolateral Oblique (R-MLO).
-> 2. **AI Analysis:** The detector identifies heterogeneously dense fibroglandular parenchyma (BI-RADS Density 3) and flags an otherwise obscured $9\text{ mm}$ cluster of pleomorphic, branching microcalcifications in the upper outer quadrant at 10 o'clock.
-> 3. **Task Output:** Bounding box generated at $(x=1840, y=1220, w=110, h=95)$; classified as **Microcalcification Cluster**, **BI-RADS 4B (Moderate Suspicion)**, with an estimated malignancy probability of $p = 0.58$.
-> 4. **Clinical Action:** The radiologist orders a diagnostic magnification mammogram followed by stereotactic vacuum-assisted core biopsy, successfully detecting early-stage Ductal Carcinoma In Situ (DCIS) before invasive progression.
-
----
-
-### Task 3: Classification & Pixel-Level Segmentation (e.g., BUSI, INbreast, BACH)
-
-#### What This Task Does
-- **Pixel-Level Segmentation:** Delineates exact boundaries between tumor tissue and surrounding fibroglandular stroma at pixel resolution using segmentation architectures (e.g., U-Net, Attention U-Net, DeepLabV3+).
-- **Morphological Feature Extraction:** Derives objective geometric and sonographic biomarkers from the segmented mask:
-  - **Aspect Ratio:** Taller-than-wide (height $>$ width) is a major hallmark of malignancy reflecting vertical infiltrative growth across tissue planes.
-  - **Margin Smoothness:** Smooth circumscribed boundaries indicate benign fibroadenomas; jagged, microlobulated, or angular margins indicate malignancy.
-  - **Acoustic Shadowing:** Quantitative loss of posterior echo brightness indicates dense desmoplastic tumor stroma.
-- **Classification:** Diagnoses scans into discrete categories: `normal`, `benign`, or `malignant`.
-
-```mermaid
-graph TD
-    A["Raw B-mode Ultrasound Scan"] --> B["IQA Filter: Despeckling & Contrast Verification"]
-    B --> C["Deep Semantic Segmentation Network (U-Net)"]
-    C --> D["Binary Lesion Mask Delineation"]
-    D --> E["Extract Quantitative Biomarkers:<br>Height/Width Ratio, Boundary Roughness, Acoustic Shadow"]
-    E --> F["Ensemble Classifier (CNN + Geometric Features)"]
-    F --> G["Final Diagnosis:<br>Normal vs Benign (Fibroadenoma) vs Malignant (Invasive Carcinoma)"]
-```
-
-#### Concrete Clinical Example
-> **Clinical Case:** A 35-year-old female presents with a self-detected palpable lump in the left breast.
->
-> 1. **Input:** Handheld B-mode ultrasound examination image.
-> 2. **AI Analysis:** The U-Net segmentation engine segments the hypoechoic nodule, producing a crisp contour mask. Morphological profiling computes:
->    - Lesion Dimensions: $22\text{ mm}$ width, $11\text{ mm}$ height.
->    - Height-to-Width Ratio: $0.50 \ll 1.0$ (wider-than-tall orientation).
->    - Boundary Regularity: Smooth, circumscribed oval margin with intact lateral echogenic pseudocapsule.
->    - Posterior Acoustic Enhancement: Present (typical of benign fluid/cellular homogeny).
-> 3. **Task Output:** Classified as **Benign Fibroadenoma** with $95.4\%$ probability; Contrast-to-Noise Ratio (CNR) = $2.85$.
-> 4. **Clinical Action:** The clinician confirms the finding as a benign fibroadenoma and avoids an invasive needle biopsy, recommending routine sonographic follow-up.
+### Stage 3 — Integration, Ablation, XAI & External Validation (`Step_3_Integration_Ablation/`)
+- Runs the controlled **6-experiment ablation study (`E1`–`E6`)**, reusing the exact Stage 1 checkpoint for `E1`, `E3`, and `E6`:
+  - `E1`: Original Train → Original Test *(baseline)*
+  - `E2`: Fixed Enhancement (`A2` CLAHE) Train → Fixed Test
+  - `E3`: Original Train → Agent Test *(mask-free inference)*
+  - `E4`: Agent Train → Original Test
+  - `E5`: Agent Train → Agent Test *(full integrated pipeline)*
+  - `E6`: Original Train → Safety-Verified Agent Test *(proposed method)*
+- Computes **2,000-resample stratified 95% bootstrap CIs**, **McNemar's test** (exact + continuity-corrected), **DeLong's test**, and **paired bootstrap AUC tests**.
+- Generates **300-DPI qualitative enhancement grids** and **multi-backbone Grad-CAM heatmaps** (`generate_figures.py`).
+- Includes **`cross_dataset_eval.py`** for external validation across compatible 2-class cohorts (`BUS_UC ↔ BUS-BRA`).
 
 ---
 
-### Task 4: External Validation & Cross-Cohort Generalization (e.g., CPTAC-BRCA)
+## Verified Results Summary (`E1`–`E6`, `seed = 42`, Zero Leakage)
 
-#### What This Task Does
-- **Independent Cohort Validation:** Assesses model robustness when applied to scans collected from entirely different hospital systems, patient demographics, tissue preparation protocols, and imaging equipment.
-- **Mitigating "Shortcut Learning":** Prevents deep neural networks from exploiting spurious confounding correlations (such as unique scanner watermarks, laboratory-specific staining hues, or regional demographic biases) rather than true biological pathology.
+### In-Domain Ablation Across 3 Public Ultrasound Cohorts
 
-#### Concrete Clinical Example
-> A deep learning classifier trained exclusively on **TCGA-BRCA** slides achieved $98.1\%$ AUC on internal test splits. However, when deployed on the independent **CPTAC-BRCA** cohort (differing in cryosection thickness and H&E dye formulations), an uncorrected model dropped to $76.4\%$ AUC due to staining domain shift. 
-> 
-> By integrating our **Image Quality Assessment (IQA)** pipeline (stain saturation tracking, Tenengrad sharpness, and adaptive normalization), the model's out-of-domain performance on CPTAC-BRCA was restored to $93.8\%$ AUC, proving true clinical generalizability.
+| Cohort (Backbone) | `E1` (Original) | `E2` (Fixed CLAHE) | `E3` (Agent Test) | `E5` (Agent Full) | `E6` (Safety Agent) | Key Finding |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **BUSI** (`Swin-T`, 117 test) | 92.31% / 0.9932 | 91.45% / 0.9754 | 93.16% / 0.9917 | 89.74% / 0.9930 | **94.87% / 0.9973** | **`E6`** wins all metrics (`+2.56%` vs `E1`; `E6 vs E2` AUC **`p = 0.014`**) |
+| **BUS_UC** (`ConvNeXt`, 122 test) | 83.61% / 0.9006 | 75.41% / 0.8625 | 84.43% / 0.8935 | 77.05% / 0.8453 | **85.25% / 0.9080** | **`E6`** wins all metrics (`+1.64%` vs `E1` w/ 0 regressions; **`+9.84%` vs `E2`, `p = 0.0075`**) |
+| **BUS-BRA** (`ConvNeXt`, 281 test) | 83.27% / 0.9068 | 82.92% / 0.8781 | 82.21% / 0.9081 | **86.48%** / 0.9044 | 82.92% / **0.9095** | **`E5`** wins Acc (`+3.20%` vs `E1`) & F1 (`0.7765`); **`E6`** wins AUC (`0.9095`, `p = 0.0676` vs `E2`) |
 
----
+*(Format: `Accuracy / ROC-AUC`)*
 
-## 🏗️ End-to-End Image Quality Assessment Architecture
+**Safety Gate (`E6`, `PSNR ≥ 19.0 dB`) & Efficiency:**
+- Selective acceptance rate: **`49.2%`–`59.2%`** (`BUSI`: `54.95%`, `BUS_UC`: `49.17%`, `BUS-BRA`: `59.22%`) with Lesion ROI SSIM **`0.928`–`0.955`**.
+- End-to-end GPU latency: **`37.6`–`99.4 ms/img`** (`10.1`–`26.6 FPS`).
 
-The following diagram illustrates how raw multi-modal imaging cohorts are processed through our **No-Reference IQA Engine** to extract physical quality indicators and export structured clinical metadata:
+### Cross-Dataset External Validation (Zero-Shot Transfer Across 3 Cohorts)
 
-```mermaid
-graph TD
-    subgraph Multi_Modal_Data["Multi-Modal Breast Imaging Cohorts"]
-        A1["Histopathology (TCGA-BRCA)<br>FFPE vs Frozen Sections"]
-        A2["Mammography (CBIS-DDSM)<br>CC & MLO Views"]
-        A3["Ultrasound (BUSI)<br>B-mode Scans + Masks"]
-    end
+Evaluated without retraining across **3,980** unseen external scans (`BUSI` evaluated on its 647 `benign` + `malignant` lesion scans for 2-class compatibility):
 
-    subgraph IQA_Engine["No-Reference & Physics-Based IQA Engine"]
-        B1["Sharpness: Laplacian Variance & Tenengrad"]
-        B2["Dynamic Contrast: RMS & Michelson"]
-        B3["Acoustic / Sensor Noise: Blind SNR & Speckle ENL"]
-        B4["Information Richness: Shannon Entropy"]
-        B5["Structural Contrast: CNR via Lesion Masks"]
-    end
+| Source → Target (`n`) | `E1` (Original) | `E3` (Agent) | `E6` (Safety Agent) | `E6` vs `E1` |
+| :--- | :---: | :---: | :---: | :--- |
+| **BUS-BRA → BUSI (B/M)** (`647`) | 77.74% / 0.7061 / 0.8809 | **79.91%** / 0.7186 / 0.8756 | **79.44% / 0.7188 / 0.8843** | `+1.70%` Acc, `+0.0127` F1, `+0.0034` AUC |
+| **BUS-BRA → BUS_UC** (`811`) | 68.93% / 0.7212 / 0.7564 | 68.31% / 0.7056 / 0.7514 | **69.54% / 0.7265 / 0.7618** | `+0.62%` Acc, `+0.0052` F1, `+0.0054` AUC |
+| **BUS_UC → BUSI (B/M)** (`647`) | 59.66% / 0.5714 / **0.7436** | **62.91% / 0.5848** / 0.7281 | **61.36% / 0.5763** / 0.7287 | `+1.70%` Acc, `+0.0048` F1 |
+| **BUS_UC → BUS-BRA** (`1,875`) | 53.81% / 0.5442 / **0.6986** | **56.64% / 0.5560** / 0.6950 | **55.36% / 0.5488** / 0.6911 | `+1.55%` Acc, `+0.0046` F1 |
 
-    subgraph Enriched_Metadata["Structured Data Output"]
-        C1["Enriched IQA Metadata CSV<br>(Image IDs, Labels, Quality Metrics, Quality Tiers)"]
-        C2["Statistical Summaries & Correlation Matrices"]
-        C3["Visual Diagnostic Montages"]
-    end
-
-    Multi_Modal_Data --> IQA_Engine
-    IQA_Engine --> Enriched_Metadata
-```
+*(Format: `Accuracy / F1-score / ROC-AUC` — **`E6`** improves Accuracy and F1 over `E1` in **4/4** external transfers.)*
 
 ---
 
-## 🔬 Mathematical Formulations of Quality Indicators
-
-### 1. Sharpness & Edge Focus
-- **Laplacian Variance ($\sigma^2_{\Delta}$):**
-  $$\sigma^2_{\Delta} = \frac{1}{N} \sum_{x,y} \left( \nabla^2 I(x,y) - \mu_{\nabla^2 I} \right)^2$$
-  *Diagnostic Significance:* Identifies optical microscope defocus in histology, motion blur in mammograms, and transducer contact loss in ultrasound.
-
-- **Tenengrad Gradient ($T$):**
-  $$T = \frac{1}{N} \sum_{x,y} \left( G_x(x,y)^2 + G_y(x,y)^2 \right)$$
-  *Diagnostic Significance:* Evaluates edge transitions along cellular boundaries, spiculation radiating from malignant masses, and microcalcification borders.
-
-### 2. Dynamic Contrast & Dynamic Range
-- **RMS Contrast ($C_{\text{RMS}}$):**
-  $$C_{\text{RMS}} = \sqrt{\frac{1}{N} \sum_{x,y} \left( \frac{I(x,y)}{255} - \bar{I}_{\text{norm}} \right)^2}$$
-  *Diagnostic Significance:* Measures the global standard deviation of pixel intensities, detecting washed-out slides or under-exposed mammograms.
-
-- **Michelson Contrast ($C_{\text{Michelson}}$):**
-  $$C_{\text{Michelson}} = \frac{I_{\max} - I_{\min}}{I_{\max} + I_{\min} + \epsilon}$$
-  *Diagnostic Significance:* Assesses dynamic range bounds across tissue structures.
-
-### 3. Information & Tissue Texture Content
-- **Shannon Information Entropy ($H$):**
-  $$H(I) = -\sum_{k=0}^{255} p(k) \log_2 (p(k) + \epsilon)$$
-  *Diagnostic Significance:* Quantifies textural density. Low entropy indicates uninformative blank slide glass, sensor underexposure, or background air.
-
-### 4. Noise & Acoustic Metrics
-- **Blind Signal-to-Noise Ratio (SNR via MAD):**
-  $$\sigma_n = \frac{\text{median}(|\nabla^2 I - \text{median}(\nabla^2 I)|)}{0.6745}, \quad \text{SNR}_{\text{dB}} = 20 \log_{10}\left( \frac{\mu_I + \epsilon}{\sigma_n + \epsilon} \right)$$
-  *Diagnostic Significance:* Blind noise estimation robust to true structural edges.
-
-- **Ultrasound Speckle Index ($C_s$) & Equivalent Number of Looks (ENL):**
-  $$C_s = \frac{\sigma_{\text{tissue}}}{\mu_{\text{tissue}}}, \quad \text{ENL} = \frac{\mu^2_{\text{tissue}}}{\sigma^2_{\text{tissue}}}$$
-  *Diagnostic Significance:* Evaluates multiplicative Rayleigh interference and acoustic smoothing efficacy.
-
-- **Contrast-to-Noise Ratio (CNR with Lesion Masks):**
-  $$\text{CNR} = \frac{|\mu_{\text{lesion}} - \mu_{\text{background}}|}{\sqrt{\sigma^2_{\text{lesion}} + \sigma^2_{\text{background}} + \epsilon}}$$
-  *Diagnostic Significance:* Quantifies separation between lesion and parenchyma.
-
----
-
-## 🖼️ Visual Demonstrations of Image Quality Variations
-
-Below are side-by-side diagnostic montages generated across each modality, highlighting high-quality scans versus degraded scans flagged by our IQA engine:
-
-### 1. Histopathology (TCGA-BRCA): High Fidelity vs. Defocus / Frozen Section Blur
-![TCGA-BRCA Quality Montage](TCGA-BRCA/output/05_quality_comparison_montage.png)
-
-### 2. Mammography (CBIS-DDSM): High Dynamic Range vs. Noisy Film / Low Contrast
-![CBIS-DDSM Quality Montage](CBIS-DDSM/output/05_quality_comparison_montage.png)
-
-### 3. Ultrasound (BUSI): Crisp Parenchyma vs. Acoustic Shadow / Dropout
-![BUSI Quality Montage](BUSI/output/05_quality_comparison_montage.png)
-
----
-
-## 📁 Repository Directory Structure
+## Repository Structure
 
 ```text
 breastCancerAnalytics/
-├── .gitignore                          # Excludes raw heavy datasets, checkpoints, logs
-├── README.md                           # Main documentation & multi-modal overview
-├── breastCance-DataSets.png            # Research dataset reference table
-│
-├── common/                             # Shared modular utilities
-│   ├── __init__.py                     # Package export definitions
-│   └── iqa_metrics.py                  # Core IQA formulas & feature extractors
-│
-├── TCGA-BRCA/                          # Histopathology Category
-│   ├── README.md                       # Comprehensive modality guide & benchmarks
-│   ├── tcga_brca_analytics.ipynb       # Kaggle-ready notebook with cell-by-cell execution
-│   ├── tcga_brca_colab.ipynb           # Google Colab notebook with one-click results download
-│   ├── run_analysis.py                 # Standalone execution CLI script
-│   ├── sample_data/                    # Lightweight sample histology cohort for instant runs
-│   └── output/                         # Diagnostic figures, summary CSV, and quality metadata CSV
-│
-├── CBIS-DDSM/                          # Mammography Category
-│   ├── README.md                       # Comprehensive modality guide & benchmarks
-│   ├── cbis_ddsm_analytics.ipynb       # Kaggle-ready notebook with cell-by-cell execution
-│   ├── run_analysis.py                 # Standalone execution CLI script
-│   ├── sample_data/                    # Lightweight sample mammography cohort for instant runs
-│   └── output/                         # Diagnostic figures, summary CSV, and quality metadata CSV
-│
-└── BUSI/                               # Ultrasound Category
-    ├── README.md                       # Comprehensive modality guide & benchmarks
-    ├── busi_analytics.ipynb            # Kaggle-ready notebook with cell-by-cell execution
-    ├── run_analysis.py                 # Standalone execution CLI script
-    ├── sample_data/                    # Lightweight sample ultrasound cohort with masks
-    └── output/                         # Diagnostic figures, summary CSV, and quality metadata CSV
+├── .gitignore
+├── LICENSE
+├── README.md
+├── common/
+│   ├── __init__.py
+│   └── iqa_metrics.py                  # Shared physical IQA metrics (SSIM, PSNR, CNR, speckle, ENL)
+├── Step_1_DL_Benchmarking/
+│   ├── __init__.py
+│   ├── config.py                       # Stage 1 hyperparameters & paths
+│   ├── dataset.py                      # Scanner, patient-level splitting, leak audit, DataLoaders
+│   ├── metrics.py                      # Accuracy, Precision, Sensitivity, Specificity, F1, AUC
+│   ├── models.py                       # EfficientNetV2, ConvNeXt, Swin-T factory
+│   └── train_benchmark.py              # Stage 1 training & best-model selection
+├── Step_2_Adaptive_Enhancement_Agent/
+│   ├── __init__.py
+│   ├── config.py                       # Stage 2 IQA bounds, actions, safety thresholds, DT params
+│   ├── iqa_features.py                 # 4 mask-free features + offline clinical preservation metrics
+│   ├── enhancements.py                 # A0–A5 enhancement operators
+│   ├── generate_agent_dataset.py       # Offline oracle dataset & action distribution builder
+│   ├── train_decision_tree.py          # Decision Tree training & rule export
+│   ├── agent_pipeline.py               # Mask-free online inference, safety gate & latency timer
+│   └── evaluate_agent.py               # Independent test evaluation, PSNR sweep & preservation reports
+└── Step_3_Integration_Ablation/
+    ├── __init__.py
+    ├── config.py                       # E1–E6 experiment definitions & shared settings
+    ├── integrated_framework.py         # End-to-end mask-free Agent + Classifier wrapper
+    ├── ablation_study.py               # Controlled E1–E6 runner with Stage 1 ckpt reuse
+    ├── statistical_analysis.py         # Bootstrap CIs, McNemar, DeLong & paired AUC tests
+    ├── generate_figures.py             # 300-DPI qualitative enhancement & Grad-CAM XAI grids
+    └── cross_dataset_eval.py           # External cross-dataset generalization evaluator
 ```
 
 ---
 
-## 🚀 Quickstart & Execution
-
-### Option A: Running in Kaggle Notebooks
-Each folder contains a standalone, cell-by-cell Jupyter Notebook (`*.ipynb`) designed for direct import into Kaggle:
-1. Open Kaggle and create a **New Notebook**.
-2. Click **File $\to$ Import Notebook** and upload `tcga_brca_analytics.ipynb`, `cbis_ddsm_analytics.ipynb`, or `busi_analytics.ipynb`.
-3. In the right panel under **Input**, click **Add Input** and search for the respective Kaggle dataset:
-   - For Histology: `paultimothymooney/breast-histopathology-images` or `tcga-brca`
-   - For Mammography: `awsaf49/cbis-ddsm-breast-cancer-image-dataset`
-   - For Ultrasound: `aryashah2k/breast-ultrasound-images-dataset`
-4. **Important Execution Instruction:** You must execute the cells sequentially from Cell 1 down to the final cell. Cell 1 sets up imports, Cell 2 detects the dataset path, Cell 4 aggregates metadata, Cell 5/6 extracts IQA features, and Cell 7 displays descriptive statistics and visual montages, saving `quality_metadata.csv` to `/kaggle/working/output/`.
-
-### Option B: Running Locally via CLI
-Clone the repository and run any modality pipeline directly:
+## Quickstart
 
 ```bash
 git clone https://github.com/Youssef-Ebn-Yasser/breastCancerAnalytics.git
 cd breastCancerAnalytics
 
-# Install requirements
-pip install numpy pandas opencv-python matplotlib seaborn scipy scikit-learn nbformat python-docx
+pip install torch torchvision timm numpy pandas opencv-python scikit-learn scipy matplotlib joblib pillow
+```
 
-# Run TCGA-BRCA Histopathology Pipeline
-python TCGA-BRCA/run_analysis.py
+### Run the 3-Stage Pipeline (Single Dataset)
 
-# Run CBIS-DDSM Mammography Pipeline
-python CBIS-DDSM/run_analysis.py
+```bash
+# Stage 1: Benchmark classifiers (creates leak-free patient-level splits)
+python Step_1_DL_Benchmarking/train_benchmark.py --data-dir /path/to/dataset --seed 42
 
-# Run BUSI Ultrasound Pipeline
-python BUSI/run_analysis.py
+# Stage 2: Build oracle dataset, train Decision Tree, evaluate & run PSNR sweep
+python Step_2_Adaptive_Enhancement_Agent/generate_agent_dataset.py --seed 42
+python Step_2_Adaptive_Enhancement_Agent/train_decision_tree.py --seed 42
+python Step_2_Adaptive_Enhancement_Agent/evaluate_agent.py --seed 42
+
+# Stage 3: Run E1–E6 ablation study + bootstrap CIs + significance tests
+python Step_3_Integration_Ablation/ablation_study.py --seed 42
+
+# Optional: Generate 300-DPI Qualitative Enhancement & Grad-CAM XAI Figures
+python Step_3_Integration_Ablation/generate_figures.py \
+  --splits-csv Step_1_DL_Benchmarking/output/busi_splits.csv \
+  --agent-model Step_2_Adaptive_Enhancement_Agent/output/decision_tree_agent.joblib \
+  --model convnext \
+  --orig-ckpt Step_1_DL_Benchmarking/output/checkpoints/convnext_best.pt \
+  --enh-ckpt Step_3_Integration_Ablation/output/checkpoints/convnext_trained_on_agent.pt \
+  --output-dir Step_3_Integration_Ablation/output/figures
+```
+
+### Cross-Dataset External Validation
+
+```bash
+python Step_3_Integration_Ablation/cross_dataset_eval.py \
+  --external-data-dir /path/to/external_dataset \
+  --model convnext \
+  --classifier-ckpt Step_1_DL_Benchmarking/output/checkpoints/convnext_best.pt \
+  --agent-model Step_2_Adaptive_Enhancement_Agent/output/decision_tree_agent.joblib
 ```
 
 ---
 
-## 📈 Quality Metrics Statistical Summary Across Modalities
+## License
 
-| Metric | TCGA-BRCA (Histology) | CBIS-DDSM (Mammography) | BUSI (Ultrasound) |
-| :--- | :--- | :--- | :--- |
-| **Laplacian Variance ($\sigma^2_{\Delta}$)** | $1,716 \pm 1,846$ | $6,240 \pm 4,456$ | $4,244 \pm 2,849$ |
-| **Tenengrad Gradient ($T$)** | $11,595 \pm 7,074$ | $8,950 \pm 3,800$ | $1,250 \pm 420$ |
-| **RMS Dynamic Contrast ($C_{\text{RMS}}$)** | $0.125 \pm 0.033$ | $0.210 \pm 0.032$ | $0.198 \pm 0.032$ |
-| **Shannon Entropy ($H$)** | $1.58 \pm 1.14\text{ bits}$ | $6.85 \pm 0.41\text{ bits}$ | $6.72 \pm 0.39\text{ bits}$ |
-| **Blind SNR ($\text{dB}$)** | $43.69 \pm 4.05\text{ dB}$ | $14.2 \pm 2.4\text{ dB}$ | $16.1 \pm 1.9\text{ dB}$ |
-| **Modality-Specific Metric** | Staining Saturation: $0.34 \pm 0.08$ | Dense Tissue Ratio: $0.28 \pm 0.09$ | Speckle Index ($C_s$): $0.34 \pm 0.09$<br>ENL: $12.4 \pm 6.1$ |
-| **Mean Composite Quality Score** | $0.649 \pm 0.071$ | $0.699 \pm 0.030$ | $0.670 \pm 0.038$ |
-
----
-
-## 👥 Contributors & Citation
-Developed for advanced multi-modal breast cancer computer vision, Image Quality Assessment, and clinical data preparation.
-Repository: [https://github.com/Youssef-Ebn-Yasser/breastCancerAnalytics.git](https://github.com/Youssef-Ebn-Yasser/breastCancerAnalytics.git)
+This project is licensed under the [MIT License](LICENSE).

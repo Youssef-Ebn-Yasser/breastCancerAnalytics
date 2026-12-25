@@ -75,6 +75,11 @@ kaggle_output/
 *.txt
 
 # Downloaded Kaggle result archives & folders
+results/
+resultsV3/
+results/bus_uc_all_results*/
+results/busi_all_results*/
+results/bus_bra_all_results*/
 bus_uc_all_results*/
 bus_uc_all_results*.zip
 busi_all_results*/
@@ -84,3 +89,14 @@ bus_bra_all_results*.zip
 Multi_Dataset_Results_Summary_Report.docx
 stage2_adaptive_agent_flow.png
 stage3_integration_ablation_flow.png
+
+# Unused non-ultrasound modality analytics folders
+unUsedData/
+unUsedData/TCGA-BRCA/
+unUsedData/CBIS-DDSM/
+TCGA-BRCA/
+CBIS-DDSM/
+
+# Local analytics and documentation folders
+BUSI/
+docs/

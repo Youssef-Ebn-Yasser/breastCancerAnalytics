@@ -63,11 +63,11 @@ if "compute_classification_metrics" not in globals() or "find_optimal_binary_thr
             format_metrics_table,
         )
 
-if "build_model" not in globals() or "set_dsbn_domains" not in globals():
+if "build_model" not in globals():
     try:
-        from .models import build_model, convert_to_dsbn, set_dsbn_domains
+        from .models import build_model
     except ImportError:
-        from models import build_model, convert_to_dsbn, set_dsbn_domains
+        from models import build_model
 
 
 def set_seed(seed: int) -> None:
@@ -96,8 +96,6 @@ def train_one_epoch(
     for batch in loader:
         images = batch[0].to(device, non_blocking=True)
         labels = batch[1].to(device, non_blocking=True)
-        if len(batch) >= 3:
-            set_dsbn_domains(model, batch[2].to(device, non_blocking=True))
 
         optimizer.zero_grad(set_to_none=True)
         with torch.amp.autocast(device_type=device.type, enabled=use_amp and device.type == "cuda"):
@@ -135,8 +133,6 @@ def evaluate_model(
     for batch in loader:
         images = batch[0].to(device, non_blocking=True)
         labels = batch[1].to(device, non_blocking=True)
-        if len(batch) >= 3:
-            set_dsbn_domains(model, batch[2].to(device, non_blocking=True))
 
         logits = model(images)
         loss = criterion(logits, labels)
@@ -170,20 +166,12 @@ def train_and_evaluate_single_model(
     cfg: Step1Config,
     device: torch.device,
     checkpoint_path: Path,
-    use_dsbn: bool = False,
-    num_domains: int = 6,
 ) -> Dict[str, float]:
     """Train a single architecture and evaluate best weights on test set."""
-    tag = f"{model_name} (DSBN)" if use_dsbn else model_name
-    print(f"\n[STAGE 1] Training model: {tag}")
-    model = build_model(model_name, cfg)
-    if use_dsbn:
-        n_rep = convert_to_dsbn(model, num_domains=num_domains)
-        if n_rep > 0:
-            print(f"  [DSBN] Replaced {n_rep} BatchNorm layers with {num_domains}-domain DSBN.")
-        else:
-            print(f"  [DSBN] Note: {model_name} has no BatchNorm2d layers (uses LayerNorm); running standard.")
-    model = model.to(device)
+    # Reset RNG immediately before EVERY model so Stage 1 and Stage 3 E1 are 100% identical
+    set_seed(cfg.random_seed)
+    print(f"\n[STAGE 1] Training model: {model_name} (seed={cfg.random_seed})")
+    model = build_model(model_name, cfg).to(device)
 
     weight = class_weights.to(device) if cfg.use_class_weights else None
     criterion = nn.CrossEntropyLoss(weight=weight, label_smoothing=cfg.label_smoothing)
@@ -218,6 +206,7 @@ def train_and_evaluate_single_model(
             os.makedirs(checkpoint_path.parent, exist_ok=True)
             torch.save({
                 "model_name": model_name,
+                "seed": int(cfg.random_seed),
                 "state_dict": model.state_dict(),
                 "val_metrics": val_metrics,
                 "epoch": epoch,
